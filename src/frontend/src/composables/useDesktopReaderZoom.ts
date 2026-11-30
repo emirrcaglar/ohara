@@ -117,6 +117,13 @@ export function useDesktopReaderZoom(options: DesktopReaderZoomOptions) {
     applyUnifiedZoomOrigin(event.clientX, event.clientY)
   }
 
+  function updatePagedZoomOrigin(page: number, event: MouseEvent) {
+    if (!desktopZoomedPages.value.includes(page) || !(event.currentTarget instanceof HTMLElement))
+      return
+
+    desktopZoomOrigins.value[page] = computeOrigin(event.currentTarget, event.clientX, event.clientY)
+  }
+
   function cancelPageLeaveTimer() {
     if (pageLeaveTimer !== undefined) {
       clearTimeout(pageLeaveTimer)
@@ -255,6 +262,7 @@ export function useDesktopReaderZoom(options: DesktopReaderZoomOptions) {
     toggleDesktopZoom,
     resetDesktopZoom,
     updateZoomOriginForPage,
+    updatePagedZoomOrigin,
     onScrollPageMouseLeave,
     handleScrollPageImageEnter,
     handleScrollAreaMouseMove,

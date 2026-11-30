@@ -255,8 +255,14 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	chapters, err := h.DB.MangaChapters(m)
+	if err != nil {
+		http.Error(w, "Failed to load chapters", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(MangaDetailResponse{
+		Chapters:      chapters,
 		ID:            m.ID,
 		FolderID:      m.FolderID,
 		Title:         m.Title,
@@ -271,16 +277,17 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 type MangaDetailResponse struct {
-	SeriesTitle   string          `json:"seriesTitle"`
-	FileName      string          `json:"fileName"`
-	Metadata      *manga.Metadata `json:"metadata"`
-	ParserVersion string          `json:"parserVersion"`
-	ID            int64           `json:"id"`
-	FolderID      *int64          `json:"folderId"`
-	Title         string          `json:"title"`
-	Path          string          `json:"path"`
-	PageCount     int             `json:"pageCount"`
-	CurrentPage   int             `json:"currentPage"`
+	Chapters      []db.ChapterSummary `json:"chapters"`
+	SeriesTitle   string              `json:"seriesTitle"`
+	FileName      string              `json:"fileName"`
+	Metadata      *manga.Metadata     `json:"metadata"`
+	ParserVersion string              `json:"parserVersion"`
+	ID            int64               `json:"id"`
+	FolderID      *int64              `json:"folderId"`
+	Title         string              `json:"title"`
+	Path          string              `json:"path"`
+	PageCount     int                 `json:"pageCount"`
+	CurrentPage   int                 `json:"currentPage"`
 }
 
 func (h *MangaHandler) HandleMangaResume(w http.ResponseWriter, r *http.Request) {

@@ -37,7 +37,10 @@ export interface MangaRow extends MangaRelease {
   updatedAt: string | null
 }
 
+export type ChapterSummary = Pick<MangaRow, 'id' | 'title' | 'fileName' | 'metadata' | 'pageCount'>
+
 export interface MangaInfo extends MangaRelease {
+  chapters: ChapterSummary[]
   id: number
   folderId: number | null
   title: string

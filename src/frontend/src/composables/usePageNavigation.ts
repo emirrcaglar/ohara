@@ -34,11 +34,22 @@ export function usePageNavigation(
     return visualPageToPage(visualPageNumber - 1)
   }
 
+  let pendingSave: (() => void) | undefined
+
+  function flushProgress() {
+    clearTimeout(saveProgressTimeoutId)
+    pendingSave?.()
+    pendingSave = undefined
+  }
+
   function saveProgress() {
     clearTimeout(saveProgressTimeoutId)
-    saveProgressTimeoutId = setTimeout(async () => {
-      await mangaStore.updateProgress(mangaId.value, currentPage.value)
-    }, 500)
+    const id = mangaId.value
+    const page = currentPage.value
+    pendingSave = () => {
+      void mangaStore.updateProgress(id, page)
+    }
+    saveProgressTimeoutId = setTimeout(flushProgress, 500)
   }
 
   function navigate() {
@@ -78,7 +89,7 @@ export function usePageNavigation(
   }
 
   function cleanup() {
-    clearTimeout(saveProgressTimeoutId)
+    flushProgress()
   }
 
   return {

@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -91,6 +92,43 @@ func (db *DB) GetMangaByID(id int64) (*MangaRow, error) {
 		m.FolderID = &folderID.Int64
 	}
 	return &m, nil
+}
+
+// ChapterSummary contains the fields the library uses to order releases.
+type ChapterSummary struct {
+	ID        int64           `json:"id"`
+	Title     string          `json:"title"`
+	FileName  string          `json:"fileName"`
+	Metadata  *manga.Metadata `json:"metadata"`
+	PageCount int             `json:"pageCount"`
+}
+
+func (db *DB) MangaChapters(current *MangaRow) ([]ChapterSummary, error) {
+	chapters := []ChapterSummary{}
+	// Older imports have no series metadata. Only group them inside an explicit folder.
+	if current.SeriesTitle == "" && current.FolderID == nil {
+		return chapters, nil
+	}
+	rows, err := db.Query(`SELECT id, title, path, metadata_json, page_count FROM manga
+		WHERE folder_id IS ? AND series_title = ? COLLATE NOCASE AND page_count > 0 ORDER BY id`,
+		current.FolderID, current.SeriesTitle)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var chapter ChapterSummary
+		var path, metadata string
+		if err := rows.Scan(&chapter.ID, &chapter.Title, &path, &metadata, &chapter.PageCount); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(metadata), &chapter.Metadata); err != nil {
+			return nil, err
+		}
+		chapter.FileName = filepath.Base(path)
+		chapters = append(chapters, chapter)
+	}
+	return chapters, rows.Err()
 }
 
 func (db *DB) GetMangaProgress(userID, mangaID int64) (int, error) {

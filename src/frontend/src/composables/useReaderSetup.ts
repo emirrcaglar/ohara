@@ -1,6 +1,5 @@
 import { ref, computed, onMounted, onBeforeUnmount, type Ref } from 'vue'
 import type { Router } from 'vue-router'
-import { useMangaStore } from '../stores/manga'
 import { usePreferencesStore } from '../stores/preferences'
 import { usePageNavigation } from './usePageNavigation'
 import { useReaderPageLoading } from './useReaderPageLoading'
@@ -18,7 +17,6 @@ interface ReaderSetupOptions {
 }
 
 export function useReaderSetup(options: ReaderSetupOptions) {
-  const mangaStore = useMangaStore()
   const preferencesStore = usePreferencesStore()
 
   const readerRef = ref<HTMLElement | null>(null)
@@ -138,7 +136,7 @@ export function useReaderSetup(options: ReaderSetupOptions) {
     zoom.clampPan()
   }
 
-  onMounted(async () => {
+  onMounted(() => {
     if (!preferencesStore.hasLoaded) {
       void preferencesStore.loadPreferences()
     }
@@ -147,13 +145,6 @@ export function useReaderSetup(options: ReaderSetupOptions) {
     window.addEventListener('resize', updateViewportWidth)
     window.addEventListener('orientationchange', updateViewportWidth)
     updateViewportWidth()
-
-    if (options.totalPages.value === 0 && options.mangaId.value) {
-      const info = await mangaStore.getMangaInfo(options.mangaId.value)
-      if (info) {
-        options.totalPages.value = info.pageCount
-      }
-    }
   })
 
   onBeforeUnmount(() => {

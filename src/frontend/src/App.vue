@@ -171,7 +171,7 @@ function handleCloseMediaBar() {
         <TopBar @toggleSidebar="sidebarOpen = !sidebarOpen" />
 
         <div class="flex-1 min-h-0 flex flex-col overflow-clip">
-          <RouterView />
+          <RouterView :key="route.path === '/reader' ? String(route.query.manga) : undefined" />
         </div>
 
         <MediaBar

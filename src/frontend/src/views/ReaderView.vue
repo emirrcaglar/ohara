@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { BookOpen, ChevronRight } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { usePreferencesStore } from '../stores/preferences'
+import { useChapterScroll, type ChapterDirection } from '../composables/useChapterScroll'
+import { useMangaStore } from '../stores/manga'
+import { compareManga } from '../utils/mangaMetadata'
+import type { ChapterSummary } from '../types/api'
 import { getMangaPageUrl } from '../api/manga'
 import { useReaderSetup } from '../composables/useReaderSetup'
 import { useDesktopReaderZoom } from '../composables/useDesktopReaderZoom'
@@ -72,6 +77,63 @@ const {
   commitPage,
 })
 
+const mangaStore = useMangaStore()
+const chapters = ref<ChapterSummary[]>([])
+const changingChapter = ref(false)
+
+onMounted(async () => {
+  const info = await mangaStore.getMangaInfo(mangaId.value)
+  if (!info) return
+  totalPages.value = info.pageCount
+  // Parsed siblings share a series name. Legacy folders use each title as the sort key.
+  chapters.value = (info.chapters ?? [])
+    .map((chapter) => ({
+      ...chapter,
+      seriesTitle: info.seriesTitle,
+    }))
+    .sort(compareManga)
+})
+
+const neighbors = computed(() => {
+  const index = chapters.value.findIndex((chapter) => chapter.id === mangaId.value)
+  return {
+    previous: chapters.value[index - 1],
+    next: index >= 0 ? chapters.value[index + 1] : undefined,
+  }
+})
+
+const chapterButtons = computed(() => {
+  const directions: ChapterDirection[] = []
+  if (totalPages.value > 0) {
+    if (currentPage.value < 2 && neighbors.value.previous) directions.push('previous')
+    if (currentPage.value >= totalPages.value - 2 && neighbors.value.next) directions.push('next')
+  }
+  return rightToLeftSwipeForManga.value ? directions.reverse() : directions
+})
+
+async function openChapter(direction: ChapterDirection) {
+  const chapter = neighbors.value[direction]
+  if (!chapter || changingChapter.value) return
+  changingChapter.value = true
+  const page = direction === 'next' ? 0 : chapter.pageCount - 1
+  try {
+    const failure = await router.push({
+      path: '/reader',
+      query: { manga: chapter.id, page, total: chapter.pageCount },
+    })
+    if (!failure) void mangaStore.updateProgress(chapter.id, page)
+  } finally {
+    changingChapter.value = false
+  }
+}
+
+const { edge, progress, direction, wheel, touchStart, touchMove, reset } = useChapterScroll(
+  mobileScrollRef,
+  rightToLeftSwipeForManga,
+  (direction) => !!neighbors.value[direction],
+  openChapter,
+)
+
 function isDesktopPointer() {
   return window.matchMedia('(min-width: 768px)').matches
 }
@@ -90,6 +152,7 @@ const {
   toggleDesktopZoom,
   resetDesktopZoom,
   updateZoomOriginForPage,
+  updatePagedZoomOrigin,
   onScrollPageMouseLeave,
   handleScrollPageImageEnter,
   handleScrollAreaMouseMove,
@@ -100,12 +163,33 @@ const {
   mobileScrollPages,
 })
 
+let lastWheelTime = -Infinity
+let lastWheelDirection = 0
+
+function handlePagedWheel(event: WheelEvent) {
+  if (scrollReadingForManga.value || event.ctrlKey || event.metaKey || !event.deltaY) return
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+  event.preventDefault()
+
+  // Treat a burst of trackpad momentum as a single page turn.
+  const direction = Math.sign(event.deltaY)
+  const continuing = direction === lastWheelDirection && event.timeStamp - lastWheelTime < 100
+  lastWheelTime = event.timeStamp
+  lastWheelDirection = direction
+  if (continuing) return
+
+  const page = currentPage.value + direction
+  if (page < 0 || page >= totalPages.value) return
+  resetDesktopZoom()
+  commitPage(page, snapAfterPageChange)
+}
 </script>
 
 <template>
   <div
     ref="readerRef"
     class="relative flex-1 flex flex-col bg-surface overflow-hidden overscroll-none"
+    @wheel="handlePagedWheel"
   >
     <div
       v-if="!scrollReadingForManga"
@@ -159,6 +243,11 @@ const {
       class="fixed inset-0 overflow-y-auto bg-surface overscroll-contain select-none md:static md:flex-1 md:min-h-0"
       :class="mobileReaderClass"
       @click="toggleMobileChrome"
+      @wheel.passive="wheel"
+      @touchstart.passive="touchStart"
+      @touchmove.passive="touchMove"
+      @touchend="reset"
+      @touchcancel="reset"
       @mousemove="handleScrollAreaMouseMove"
       @mouseleave="handleScrollAreaMouseLeave"
     >
@@ -204,8 +293,29 @@ const {
       </div>
     </div>
 
+    <div
+      v-if="scrollReadingForManga && edge"
+      role="status"
+      class="pointer-events-none fixed inset-x-0 z-50 flex justify-center p-4 md:absolute"
+      :class="edge === 'top' ? 'top-0' : 'bottom-0'"
+    >
+      <div class="rounded-md bg-black/85 px-4 py-2 text-sm text-white shadow-lg">
+        <span class="motion-safe:animate-pulse"
+          >Keep scrolling {{ edge === 'top' ? 'up' : 'down' }} for the {{ direction }} chapter</span
+        >
+        <div
+          class="mt-1.5 h-0.5 origin-left bg-primary motion-safe:transition-transform"
+          :style="{ transform: `scaleX(${progress})` }"
+        />
+      </div>
+    </div>
+
     <div v-if="!scrollReadingForManga" class="hidden md:block flex-1 min-h-0 p-2 md:p-4">
-      <div class="relative w-full h-full" @mouseleave="resetDesktopZoom">
+      <div
+        class="relative w-full h-full"
+        @mousemove="updatePagedZoomOrigin(currentPage, $event)"
+        @mouseleave="resetDesktopZoom"
+      >
         <img
           :key="currentPage"
           :src="pageUrl"
@@ -216,7 +326,6 @@ const {
           :class="desktopZoomedPages.includes(currentPage) ? 'cursor-zoom-out' : ''"
           :style="getDesktopImageStyle(currentPage)"
           @click="toggleDesktopZoom(currentPage, $event)"
-          @mousemove="updateZoomOriginForPage(currentPage, $event)"
           @load="onMainImageLoaded(currentPage)"
         />
         <div
@@ -228,12 +337,42 @@ const {
       </div>
     </div>
 
-    <div
+    <nav
+      aria-label="Reader navigation"
       v-if="!scrollReadingForManga"
-      class="fixed right-2 top-16 z-60 hidden items-center bg-surface-container-lowest border-2 border-primary-container p-0.5 shadow-[0_0_40px_rgba(0,0,0,0.8)] sm:right-3 md:right-6 md:top-20 md:flex"
-      :style="{ marginTop: 'env(safe-area-inset-top)' }"
+      class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 z-50 flex items-center gap-1.5 md:bottom-auto md:left-auto md:right-6 md:top-[calc(5rem+env(safe-area-inset-top))] md:z-60 md:grid md:grid-cols-[auto_auto_3.625rem]"
     >
-      <div class="flex items-center gap-0.5 sm:gap-1">
+      <button
+        v-for="direction in chapterButtons"
+        :key="direction"
+        type="button"
+        :aria-label="direction === 'next' ? 'Next chapter' : 'Previous chapter'"
+        :title="direction === 'next' ? 'Next chapter' : 'Previous chapter'"
+        :disabled="changingChapter"
+        class="group inline-flex md:row-start-1 h-11 items-center justify-center gap-0.5 rounded-lg border border-primary/30 bg-surface-container-lowest px-2.5 text-primary shadow-md transition-colors hover:border-primary hover:bg-primary-container hover:text-on-primary-container focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50"
+        :class="
+          (direction === 'previous') !== rightToLeftSwipeForManga
+            ? 'flex-row-reverse md:col-start-1'
+            : 'md:col-start-3'
+        "
+        @click="openChapter(direction)"
+      >
+        <BookOpen aria-hidden="true" :size="21" :stroke-width="1.7" />
+        <ChevronRight
+          aria-hidden="true"
+          :size="14"
+          :stroke-width="2.5"
+          class="motion-safe:transition-transform"
+          :class="
+            (direction === 'previous') !== rightToLeftSwipeForManga
+              ? 'rotate-180 motion-safe:group-hover:-translate-x-0.5'
+              : 'motion-safe:group-hover:translate-x-0.5'
+          "
+        />
+      </button>
+      <div
+        class="hidden items-center gap-1 bg-surface-container-lowest border-2 border-primary-container p-0.5 shadow-[0_0_40px_rgba(0,0,0,0.8)] md:row-start-1 md:col-start-2 md:flex"
+      >
         <button
           class="flex min-h-9 items-center bg-primary-container px-2 py-1.5 text-[9px] font-black uppercase tracking-[0.12em] text-on-primary-container transition-all hover:bg-primary disabled:opacity-30 disabled:cursor-not-allowed sm:min-h-10 sm:px-3 sm:text-[10px] md:px-4 md:text-xs md:tracking-[0.16em]"
           :disabled="!hasVisualLeft"
@@ -273,6 +412,6 @@ const {
           >
         </button>
       </div>
-    </div>
+    </nav>
   </div>
 </template>
