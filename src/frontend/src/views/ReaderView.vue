@@ -16,7 +16,7 @@ import { useReaderScrollPages } from '../composables/useReaderScrollPages'
 const route = useRoute()
 const router = useRouter()
 const preferencesStore = usePreferencesStore()
-const { rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
+const { hasLoaded, rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
 
 const mangaId = computed(() => Number(route.query.manga))
 const totalPages = ref(Number(route.query.total) || 0)
@@ -339,7 +339,7 @@ function handlePagedWheel(event: WheelEvent) {
 
     <nav
       aria-label="Reader navigation"
-      v-if="!scrollReadingForManga"
+      v-if="hasLoaded && !scrollReadingForManga"
       class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 z-50 flex items-center gap-1.5 md:bottom-auto md:left-auto md:right-6 md:top-[calc(5rem+env(safe-area-inset-top))] md:z-60 md:grid md:grid-cols-[auto_auto_3.625rem]"
     >
       <button
