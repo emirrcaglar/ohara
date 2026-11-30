@@ -28,10 +28,6 @@ func (db *DB) ListFolderChildren(parentID *int64) ([]FolderRow, error) {
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
 		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM audio a WHERE a.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM video v WHERE v.folder_id = c.id
 		       ) AS object_count
 		FROM folder c
 		WHERE `+where+`
@@ -64,10 +60,6 @@ func (db *DB) ListFolderAll() ([]FolderRow, error) {
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
 		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM audio a WHERE a.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM video v WHERE v.folder_id = c.id
 		       ) AS object_count
 		FROM folder c
 		ORDER BY c.name
@@ -152,10 +144,6 @@ func (db *DB) GetFolderByID(id int64) (*FolderRow, error) {
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
 		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM audio a WHERE a.folder_id = c.id
-		       ) + (
-		         SELECT COUNT(*) FROM video v WHERE v.folder_id = c.id
 		       ) AS object_count
 		FROM folder c
 		WHERE c.id = ?
@@ -227,10 +215,7 @@ func (db *DB) DeleteFolder(id int64) (bool, error) {
 	for _, query := range []string{
 		`DELETE FROM manga_progress WHERE manga_id IN (SELECT id FROM manga WHERE folder_id IN (SELECT id FROM descendants))`,
 		`DELETE FROM manga WHERE folder_id IN (SELECT id FROM descendants)`,
-		`DELETE FROM audio WHERE folder_id IN (SELECT id FROM descendants)`,
-		`DELETE FROM video_progress WHERE video_id IN (SELECT id FROM video WHERE folder_id IN (SELECT id FROM descendants))`,
-		`DELETE FROM video WHERE folder_id IN (SELECT id FROM descendants)`,
-		`DELETE FROM upload_sessions WHERE folder_id IN (SELECT id FROM descendants)`,
+		`DELETE FROM upload_sessions WHERE lower(substr(filename, -4)) = '.cbz' AND folder_id IN (SELECT id FROM descendants)`,
 	} {
 		if _, err := tx.Exec(descendants+query, id); err != nil {
 			return false, err

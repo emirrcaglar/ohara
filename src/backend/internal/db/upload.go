@@ -39,10 +39,8 @@ type PendingUploadSession struct {
 func (db *DB) UploadConflictPaths(excludeUploadID string) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT path FROM manga
-		UNION ALL SELECT path FROM audio
-		UNION ALL SELECT path FROM video
 		UNION ALL SELECT filename FROM upload_sessions
-		WHERE id <> ? AND status IN ('active', 'paused', 'failed', 'assembling')
+		WHERE id <> ? AND lower(substr(filename, -4)) = '.cbz' AND status IN ('active', 'paused', 'failed', 'assembling')
 	`, excludeUploadID)
 	if err != nil {
 		return nil, err
@@ -93,7 +91,7 @@ func (db *DB) GetUploadSession(id string, userID int64) (*UploadSession, error) 
 		SELECT id, user_id, filename, size, profile, last_modified, chunk_size, total_chunks,
 			status, target_path, folder_id, error_message, created_at, updated_at, completed_at
 		FROM upload_sessions
-		WHERE id = ? AND user_id = ?
+		WHERE id = ? AND user_id = ? AND lower(substr(filename, -4)) = '.cbz'
 	`, id, userID)
 	return scanUploadSession(row)
 }
@@ -105,7 +103,7 @@ func (db *DB) ListPendingUploadSessions(userID int64) ([]PendingUploadSession, e
 			s.completed_at, COUNT(c.chunk_index) AS uploaded_count
 		FROM upload_sessions s
 		LEFT JOIN upload_chunks c ON c.upload_id = s.id
-		WHERE s.user_id = ?
+		WHERE s.user_id = ? AND lower(substr(s.filename, -4)) = '.cbz'
 			AND s.status IN ('active', 'paused', 'failed', 'assembling')
 		GROUP BY s.id
 		ORDER BY s.updated_at DESC

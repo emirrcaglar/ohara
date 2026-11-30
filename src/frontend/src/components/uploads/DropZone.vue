@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { droppedUploadFiles, selectUploadFiles } from '../../utils/uploadFiles'
+import { droppedUploadFiles, selectUploadFiles, uploadAccept } from '../../utils/uploadFiles'
 
 const props = withDefaults(
   defineProps<{
@@ -99,7 +99,7 @@ function handleZoneClick() {
       class="hidden"
       type="file"
       multiple
-      accept=".cbz,.mp3,.wav,.flac,.ogg,.m4a,.aac,.mp4,.mkv,.webm,.mov,.avi,.m4v"
+      :accept="uploadAccept"
       @change="handleInputChange"
     />
     <Transition name="fade">
@@ -122,7 +122,7 @@ function handleZoneClick() {
     <p class="text-on-surface font-bold tracking-tight uppercase">
       Drop files here or click to browse
     </p>
-    <p class="text-on-surface-variant text-xs mt-2 font-mono">SUPPORTED: .CBZ // AUDIO // VIDEO</p>
+    <p class="text-on-surface-variant text-xs mt-2 font-mono">CBZ manga archives</p>
     <div
       class="absolute top-4 right-4 text-[8px] font-mono text-secondary-fixed-dim/40 leading-none text-right"
     >

@@ -62,8 +62,6 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux := http.DefaultServeMux
 
 	mangaHandler := &handler.MangaHandler{DB: database, Log: log, Covers: covers.New(dataDir)}
-	audioHandler := &handler.AudioHandler{DB: database, Log: log}
-	videoHandler := &handler.VideoHandler{DB: database, Log: log}
 	logHandler := &handler.LogHandler{Logger: log}
 	authHandler := &handler.AuthHandler{DB: database, Log: log}
 	adminHandler := &handler.AdminHandler{DB: database, Log: log}
@@ -87,8 +85,6 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("POST /api/admin/users/{id}/reject", WithAuth(database, log, WithRole("admin", log, adminHandler.HandleRejectUser)))
 
 	mux.HandleFunc("GET /api/manga", WithAuth(database, log, mangaHandler.HandleMangaList))
-	mux.HandleFunc("GET /api/audio", WithAuth(database, log, audioHandler.HandleAudioList))
-	mux.HandleFunc("GET /api/video", WithAuth(database, log, videoHandler.HandleVideoList))
 	mux.HandleFunc("GET /api/folder", WithAuth(database, log, folderHandler.HandleFolderList))
 	mux.HandleFunc("POST /api/folder", WithAuth(database, log, folderHandler.HandleFolderCreate))
 	mux.HandleFunc("GET /api/folder/all", WithAuth(database, log, folderHandler.HandleFolderAll))
@@ -109,15 +105,6 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("POST /api/manga/{id}/progress/{page}", WithAuth(database, log, mangaHandler.HandleMangaProgress))
 	mux.HandleFunc("GET /api/manga/{id}/info", WithAuth(database, log, mangaHandler.HandleMangaInfo))
 
-	mux.HandleFunc("PUT /api/audio/{id}/folder", WithAuth(database, log, audioHandler.HandleAudioFolderUpdate))
-	mux.HandleFunc("GET /api/video/{id}/info", WithAuth(database, log, videoHandler.HandleVideoInfo))
-	mux.HandleFunc("PUT /api/video/{id}/state", WithAuth(database, log, videoHandler.HandleVideoState))
-	mux.HandleFunc("PUT /api/video/{id}/folder", WithAuth(database, log, videoHandler.HandleVideoFolderUpdate))
-	mux.HandleFunc("DELETE /api/video/{id}", WithAuth(database, log, videoHandler.HandleVideoDelete))
-
-	mux.HandleFunc("GET /audio/{id}/stream", WithAuth(database, log, audioHandler.HandleAudioStream))
-	mux.HandleFunc("GET /video/{id}/stream", WithAuth(database, log, videoHandler.HandleVideoStream))
-
 	mux.HandleFunc("GET /api/uploads", WithAuth(database, log, uploadHandler.HandleUploadsList))
 	mux.HandleFunc("POST /api/uploads/check", WithAuth(database, log, uploadHandler.HandleUploadNameCheck))
 	mux.HandleFunc("POST /api/uploads/init", WithAuth(database, log, uploadHandler.HandleChunkedUploadInit))
@@ -130,6 +117,12 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("GET /api/logs", WithAuth(database, log, logHandler.HandleSnapshot))
 	mux.HandleFunc("GET /api/logs/stream", WithAuth(database, log, logHandler.HandleStream))
 	mux.HandleFunc("GET /api/deployments/latest", WithAuth(database, log, deploymentHandler.HandleLatest))
+
+	// Keep removed media endpoints out of the SPA fallback.
+	for _, path := range []string{"/api/audio", "/api/video", "/audio", "/video"} {
+		mux.HandleFunc(path, http.NotFound)
+		mux.HandleFunc(path+"/", http.NotFound)
+	}
 
 	if spaHandler, err := ui.SPAHandler(); err == nil {
 		mux.Handle("/", spaHandler)

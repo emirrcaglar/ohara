@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uploadAccept } from '../utils/uploadFiles'
 import VaultHeader from '../components/VaultHeader.vue'
 import FolderCard from '../components/FolderCard.vue'
 import VaultCard from '../components/VaultCard.vue'
@@ -10,11 +11,8 @@ import { useLibraryView } from '../composables/useLibraryView'
 
 const {
   mangaStore,
-  audioStore,
-  videoStore,
   uploadStore,
   folderStore,
-  mediaFilter,
   searchQuery,
   scrollContainer,
   actionError,
@@ -36,8 +34,6 @@ const {
   deletingMedia,
   expandedBreadcrumbs,
   filteredManga,
-  filteredAudio,
-  filteredVideo,
   totalMedia,
   currentFolder,
   folderCoverChapters,
@@ -47,7 +43,6 @@ const {
   moveFolder,
   deleteFolder,
   hasVisibleMedia,
-  floatingButtonsBottomClass,
   moveDestinationOptions,
   movingSubjectName,
   deletingSubjectName,
@@ -64,13 +59,9 @@ const {
   toggleBreadcrumb,
   closeMoveDialog,
   selectMoveDestination,
-  videoStats,
-  handleMangaClick,
-  playAudio,
-  openVideo,
+  openManga,
   moveMedia,
   deleteManga,
-  deleteVideo,
   toggleActionDialog,
   closeFloatingDialogs,
   openFolderDialog,
@@ -127,7 +118,7 @@ const {
           @create-folder="openFolderDialog"
         />
 
-        <div class="mb-6 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+        <div class="mb-6 grid">
           <label
             class="flex items-center gap-2 bg-surface-container-low px-3 focus-within:shadow-[inset_0_-2px_0_var(--color-primary-container)]"
           >
@@ -141,19 +132,6 @@ const {
               placeholder="Search this folder…"
               class="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-on-surface outline-none placeholder:text-on-surface-variant"
             />
-          </label>
-          <label class="flex items-center bg-surface-container-low px-2">
-            <span class="sr-only">Media type</span>
-            <select
-              v-model="mediaFilter"
-              aria-label="Media type"
-              class="bg-transparent py-2 text-xs text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <option value="ALL">All media</option>
-              <option value="CBZ">Manga</option>
-              <option value="AUDIO">Audio</option>
-              <option value="VIDEO">Video</option>
-            </select>
           </label>
         </div>
 
@@ -172,17 +150,13 @@ const {
         </p>
 
         <div
-          v-if="
-            mangaStore.loading || audioStore.loading || videoStore.loading || folderStore.loading
-          "
+          v-if="mangaStore.loading || folderStore.loading"
           role="status"
           class="bg-surface-container-low p-8 text-sm text-on-surface-variant"
         >
           Loading folder…
         </div>
         <div v-else-if="mangaStore.error" class="text-error">{{ mangaStore.error }}</div>
-        <div v-else-if="audioStore.error" class="text-error">{{ audioStore.error }}</div>
-        <div v-else-if="videoStore.error" class="text-error">{{ videoStore.error }}</div>
         <div v-else-if="folderStore.error" class="text-error">
           {{ folderStore.error }}
         </div>
@@ -215,10 +189,8 @@ const {
               id="files-heading"
               class="text-sm font-bold uppercase tracking-widest text-on-surface"
             >
-              Media files
-              <span class="ml-2 text-secondary">{{
-                filteredManga.length + filteredAudio.length + filteredVideo.length
-              }}</span>
+              Manga
+              <span class="ml-2 text-secondary">{{ filteredManga.length }}</span>
             </h2>
             <div
               v-if="hasVisibleMedia"
@@ -231,30 +203,9 @@ const {
                 :coverUrl="getMangaCoverUrl(manga.id)"
                 category="MANGA_ARCHIVE"
                 :stats="`${manga.currentPage} / ${manga.pageCount} PAGES`"
-                @click="handleMangaClick"
+                @click="openManga"
                 @move="moveMedia"
                 @delete="deleteManga"
-              />
-
-              <VaultCard
-                v-for="audio in filteredAudio"
-                :key="`audio-${audio.id}`"
-                :audio="audio"
-                category="AUDIO_ARCHIVE"
-                :stats="`${Math.floor(audio.duration / 60)}:${String(audio.duration % 60).padStart(2, '0')} MIN`"
-                @click="() => playAudio(audio)"
-                @move="moveMedia"
-              />
-
-              <VaultCard
-                v-for="video in filteredVideo"
-                :key="`video-${video.id}`"
-                :video="video"
-                category="VIDEO_ARCHIVE"
-                :stats="videoStats(video)"
-                @click="() => openVideo(video)"
-                @move="moveMedia"
-                @delete="deleteVideo"
               />
             </div>
           </section>
@@ -265,10 +216,10 @@ const {
             <span class="material-symbols-outlined mb-5 text-5xl text-primary" aria-hidden="true"
               >folder_open</span
             >
-            <template v-if="searchQuery || mediaFilter !== 'ALL'">
+            <template v-if="searchQuery">
               <h2 class="text-2xl font-bold uppercase tracking-tight">No matching items</h2>
               <p class="mt-3 text-sm text-on-surface-variant">
-                Try another search or show all media in this folder.
+                Try another search or show all manga in this folder.
               </p>
               <button
                 type="button"
@@ -281,7 +232,7 @@ const {
             <template v-else>
               <h2 class="text-2xl font-bold uppercase tracking-tight">Room for your collection</h2>
               <p class="mt-3 text-sm text-on-surface-variant">
-                Create a folder or upload media to get started here.
+                Create a folder or upload CBZ archives to get started here.
               </p>
               <button
                 type="button"
@@ -300,7 +251,7 @@ const {
         class="hidden"
         type="file"
         multiple
-        accept=".cbz,.mp3,.wav,.flac,.ogg,.m4a,.aac,.mp4,.mkv,.webm,.mov,.avi,.m4v"
+        :accept="uploadAccept"
         @change="handleFileInputChange"
       />
 
@@ -318,7 +269,9 @@ const {
         @click="closeFloatingDialogs"
       ></button>
 
-      <div class="fixed right-6 z-40 flex flex-col gap-3" :class="floatingButtonsBottomClass">
+      <div
+        class="fixed right-6 z-40 flex flex-col gap-3 bottom-[calc(1.5rem+env(safe-area-inset-bottom))]"
+      >
         <button
           class="relative flex h-14 w-14 items-center justify-center overflow-hidden bg-surface-container-high transition-colors hover:bg-surface-container-highest"
           type="button"

@@ -1,6 +1,6 @@
 # Ohara
 
-Minimal personal media server for manga, audio, and video.
+Personal manga server for organizing and reading CBZ archives.
 
 ## Installation
 

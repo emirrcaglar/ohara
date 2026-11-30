@@ -5,7 +5,7 @@ export interface UploadFileHandle {
 }
 
 const handles = new WeakMap<File, UploadFileHandle>()
-export const uploadAccept = '.cbz,.mp3,.wav,.flac,.ogg,.m4a,.aac,.mp4,.mkv,.webm,.mov,.avi,.m4v'
+export const uploadAccept = '.cbz'
 
 export function uploadFileHandle(file: File): UploadFileHandle | undefined {
   return handles.get(file)
@@ -27,7 +27,10 @@ export async function selectUploadFiles(fallback: () => void): Promise<File[]> {
     const selected = await picker.call(window, {
       multiple: true,
       types: [
-        { description: 'Media', accept: { 'application/octet-stream': uploadAccept.split(',') } },
+        {
+          description: 'CBZ manga archives',
+          accept: { 'application/octet-stream': [uploadAccept] },
+        },
       ],
     })
     return await Promise.all(

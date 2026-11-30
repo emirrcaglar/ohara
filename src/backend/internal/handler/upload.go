@@ -12,7 +12,6 @@ import (
 	"ohara/src/internal/scanner"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,57 +32,11 @@ func NewUploadHandler(db *db.DB, sc *scanner.Scanner, log *logger.Logger, dataDi
 	return &UploadHandler{DB: db, sc: sc, Log: log, dataDir: dataDir}
 }
 
-type FileExtension string
-
 const (
-	FileExtensionCBZ  FileExtension = ".cbz"
-	FileExtensionMP3  FileExtension = ".mp3"
-	FileExtensionFLAC FileExtension = ".flac"
-	FileExtensionOGG  FileExtension = ".ogg"
-	FileExtensionM4A  FileExtension = ".m4a"
-	FileExtensionWAV  FileExtension = ".wav"
-	FileExtensionAAC  FileExtension = ".aac"
-	FileExtensionMP4  FileExtension = ".mp4"
-	FileExtensionMKV  FileExtension = ".mkv"
-	FileExtensionWEBM FileExtension = ".webm"
-	FileExtensionMOV  FileExtension = ".mov"
-	FileExtensionAVI  FileExtension = ".avi"
-	FileExtensionM4V  FileExtension = ".m4v"
-
 	DefaultUploadChunkSize = 8 << 20
 	MaxUploadChunkSize     = 16 << 20
 	MaxUploadSize          = 5 << 30
 )
-
-// AudioExtensions lists every audio format the server accepts.
-var AudioExtensions = []FileExtension{
-	FileExtensionMP3,
-	FileExtensionFLAC,
-	FileExtensionOGG,
-	FileExtensionM4A,
-	FileExtensionWAV,
-	FileExtensionAAC,
-}
-
-// VideoExtensions lists every video format the server accepts.
-var VideoExtensions = []FileExtension{
-	FileExtensionMP4,
-	FileExtensionMKV,
-	FileExtensionWEBM,
-	FileExtensionMOV,
-	FileExtensionAVI,
-	FileExtensionM4V,
-}
-
-// IsAudio reports whether the extension belongs to a supported audio format.
-func (f FileExtension) IsAudio() bool {
-	return slices.Contains(AudioExtensions, f)
-}
-
-// IsVideo reports whether the extension belongs to a supported video format.
-func (f FileExtension) IsVideo() bool {
-	return slices.Contains(VideoExtensions, f)
-}
 
 type ChunkedUploadInitRequest struct {
 	UploadID     string `json:"uploadId"`
@@ -691,24 +644,12 @@ func (h *UploadHandler) validUploadFolder(w http.ResponseWriter, folderID *int64
 	return true
 }
 
-func detectFileType(file string) FileExtension {
-	return FileExtension(strings.ToLower(filepath.Ext(file)))
-}
-
 func isSupportedUploadFile(fileName string) bool {
-	fileType := detectFileType(fileName)
-	return fileType == FileExtensionCBZ || fileType.IsAudio() || fileType.IsVideo()
+	return strings.EqualFold(filepath.Ext(fileName), ".cbz")
 }
 
 func (h *UploadHandler) defaultTargetPath(fileName string) string {
-	fileType := detectFileType(fileName)
-	if fileType == FileExtensionCBZ {
-		return filepath.Join(h.dataDir, "manga", fileName)
-	}
-	if fileType.IsVideo() {
-		return filepath.Join(h.dataDir, "video", fileName)
-	}
-	return filepath.Join(h.dataDir, "audio", fileName)
+	return filepath.Join(h.dataDir, "manga", fileName)
 }
 
 func sanitizeUploadFileName(fileName string) (string, error) {
@@ -856,18 +797,13 @@ func (h *UploadHandler) existingUploadNames(excludeID string) (map[string]struct
 	}
 	// Assembly writes the target before indexing it. Include those files too,
 	// so a quick re-upload cannot overwrite media waiting to be indexed.
-	for _, directory := range []string{"manga", "audio", "video"} {
-		entries, err := os.ReadDir(filepath.Join(h.dataDir, directory))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				names[strings.ToLower(entry.Name())] = struct{}{}
-			}
+	entries, err := os.ReadDir(filepath.Join(h.dataDir, "manga"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && isSupportedUploadFile(entry.Name()) {
+			names[strings.ToLower(entry.Name())] = struct{}{}
 		}
 	}
 	return names, nil

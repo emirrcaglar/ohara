@@ -12,7 +12,12 @@ import {
 } from '../api/upload'
 import type { PendingUpload } from '../api/upload'
 import { compareByNaturalText } from '../utils/naturalSort'
-import { matchesUploadFile, restoreUploadFile, uploadFileHandle } from '../utils/uploadFiles'
+import {
+  matchesUploadFile,
+  restoreUploadFile,
+  uploadAccept,
+  uploadFileHandle,
+} from '../utils/uploadFiles'
 import { uploadStorage } from '../utils/uploadStorage'
 import type { SavedUpload } from '../utils/uploadStorage'
 
@@ -44,21 +49,6 @@ interface UploadJob extends Omit<SavedUpload, 'status'> {
   readyToFinalize?: boolean
 }
 
-const extensions = [
-  '.cbz',
-  '.mp3',
-  '.flac',
-  '.ogg',
-  '.m4a',
-  '.wav',
-  '.aac',
-  '.mp4',
-  '.mkv',
-  '.webm',
-  '.mov',
-  '.avi',
-  '.m4v',
-]
 const compareNames = compareByNaturalText<UploadJob>((item) => item.name)
 
 export const useUploadStore = defineStore('upload', () => {
@@ -183,6 +173,7 @@ export const useUploadStore = defineStore('upload', () => {
         const saved = await uploadStorage.list(nextUserId)
         const restored = await Promise.all(
           saved
+            .filter((record) => record.name.toLowerCase().endsWith(uploadAccept))
             .sort((a, b) => a.order - b.order)
             .map(async (record) => {
               const job = fromSaved(record)
@@ -225,8 +216,7 @@ export const useUploadStore = defineStore('upload', () => {
     rejectedItems.value = []
     const added: UploadJob[] = []
     for (const file of files) {
-      const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
-      if (!extensions.includes(ext) && !file.type.startsWith('video/')) {
+      if (!file.name.toLowerCase().endsWith(uploadAccept)) {
         rejectedItems.value.push(file.name)
         continue
       }

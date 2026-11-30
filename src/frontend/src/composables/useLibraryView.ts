@@ -1,14 +1,10 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMangaStore } from '../stores/manga'
-import { useAudioStore } from '../stores/audio'
-import { useVideoStore } from '../stores/video'
-import { usePlayerStore } from '../stores/player'
 import { useUploadStore } from '../stores/upload'
 import { useFolderStore } from '../stores/folder'
-import type { MangaRow, AudioRow, VideoRow, Folder } from '../types/api'
+import type { MangaRow, Folder } from '../types/api'
 import { folderSlug } from './useLibrarySlugs'
-import { videoStats } from './useLibraryFormatting'
 import { matchesMangaSearch } from '../utils/mangaMetadata'
 import { selectFolderCoverChapters } from '../utils/folderCovers'
 import { selectUploadFiles } from '../utils/uploadFiles'
@@ -22,13 +18,9 @@ export function useLibraryView() {
   const route = useRoute()
   const router = useRouter()
   const mangaStore = useMangaStore()
-  const audioStore = useAudioStore()
-  const videoStore = useVideoStore()
-  const playerStore = usePlayerStore()
   const uploadStore = useUploadStore()
   const folderStore = useFolderStore()
 
-  const mediaFilter = ref<'ALL' | 'CBZ' | 'AUDIO' | 'VIDEO'>('ALL')
   const searchQuery = ref('')
   const scrollContainer = ref<HTMLElement | null>(null)
   const actionError = ref<string | null>(null)
@@ -60,9 +52,9 @@ export function useLibraryView() {
   const renameFolderName = ref('')
   const renamingFolder = ref<Folder | null>(null)
   const deletingFolder = ref<Folder | null>(null)
-  const deletingMedia = ref<MangaRow | VideoRow | null>(null)
+  const deletingMedia = ref<MangaRow | null>(null)
   const deleteDialogAnchor = ref<MenuAnchor | null>(null)
-  const pendingMoveItem = ref<MangaRow | AudioRow | VideoRow | null>(null)
+  const pendingMoveItem = ref<MangaRow | null>(null)
   const pendingMoveFolder = ref<Folder | null>(null)
   const pendingMoveExcludedIds = ref<Set<number>>(new Set())
   const expandedBreadcrumbs = ref<Set<string>>(new Set())
@@ -81,44 +73,10 @@ export function useLibraryView() {
     mangaStore.items.filter((item) => item.folderId === currentFolderId.value),
   )
 
-  const folderAudio = computed(() =>
-    audioStore.items.filter((item) => item.folderId === currentFolderId.value),
+  const filteredManga = computed(() =>
+    folderManga.value.filter((item) => matchesMangaSearch(item, searchQuery.value)),
   )
-
-  const folderVideo = computed(() =>
-    videoStore.items.filter((item) => item.folderId === currentFolderId.value),
-  )
-
-  const filteredManga = computed(() => {
-    if (mediaFilter.value === 'ALL' || mediaFilter.value === 'CBZ') {
-      return folderManga.value.filter((item) => matchesMangaSearch(item, searchQuery.value))
-    }
-    return []
-  })
-
-  const filteredAudio = computed(() => {
-    if (mediaFilter.value === 'ALL' || mediaFilter.value === 'AUDIO') {
-      return folderAudio.value.filter((item) =>
-        `${item.title} ${item.artist} ${item.album}`
-          .toLowerCase()
-          .includes(searchQuery.value.trim().toLowerCase()),
-      )
-    }
-    return []
-  })
-
-  const filteredVideo = computed(() => {
-    if (mediaFilter.value === 'ALL' || mediaFilter.value === 'VIDEO') {
-      return folderVideo.value.filter((item) =>
-        item.title.toLowerCase().includes(searchQuery.value.trim().toLowerCase()),
-      )
-    }
-    return []
-  })
-
-  const totalMedia = computed(
-    () => folderManga.value.length + folderAudio.value.length + folderVideo.value.length,
-  )
+  const totalMedia = computed(() => folderManga.value.length)
 
   const currentFolder = computed(() => folderStore.path.at(-1))
   const folderCoverChapters = computed(() =>
@@ -132,18 +90,9 @@ export function useLibraryView() {
 
   function clearFilters() {
     searchQuery.value = ''
-    mediaFilter.value = 'ALL'
   }
 
-  const hasVisibleMedia = computed(
-    () => filteredManga.value.length + filteredAudio.value.length + filteredVideo.value.length > 0,
-  )
-
-  const floatingButtonsBottomClass = computed(() => {
-    return playerStore.currentTrack
-      ? 'bottom-[calc(7rem+env(safe-area-inset-bottom))]'
-      : 'bottom-[calc(1.5rem+env(safe-area-inset-bottom))]'
-  })
+  const hasVisibleMedia = computed(() => filteredManga.value.length > 0)
 
   watch(
     currentFolderId,
@@ -172,8 +121,6 @@ export function useLibraryView() {
   onMounted(() => {
     uploadStore.setOnComplete(refreshAfterUpload)
     mangaStore.fetchLibrary()
-    audioStore.fetchLibrary()
-    videoStore.fetchLibrary()
     void folderStore.fetchAll().catch(() => {})
     uploadStore.fetchPendingTransfers()
     window.addEventListener('keydown', handleGlobalKeydown)
@@ -192,17 +139,6 @@ export function useLibraryView() {
         page: manga.currentPage || 0,
         total: manga.pageCount,
       },
-    })
-  }
-
-  function playAudio(audio: AudioRow) {
-    playerStore.setQueue(audioStore.items)
-    playerStore.play(audio)
-  }
-
-  function openVideo(video: VideoRow) {
-    router.push({
-      path: `/video/${video.id}`,
     })
   }
 
@@ -282,9 +218,7 @@ export function useLibraryView() {
 
   const deletingSubjectType = computed(() => {
     if (deletingFolder.value) return 'Folder'
-    if (deletingMedia.value && 'pageCount' in deletingMedia.value) return 'Manga_Archive'
-    if (deletingMedia.value) return 'Video_Stream'
-    return 'Object'
+    return 'Manga_Archive'
   })
 
   const deletingImpactText = computed(() => {
@@ -292,11 +226,7 @@ export function useLibraryView() {
       return 'Deletes this folder, all subfolders, and all media inside, including progress and upload records. Source files stay on disk.'
     }
 
-    if (deletingMedia.value && 'pageCount' in deletingMedia.value) {
-      return 'Removes its index and reading progress.'
-    }
-
-    return 'Removes its index but keeps the video file on disk.'
+    return 'Removes its index and reading progress.'
   })
 
   const deleteDialogStyle = computed(() => {
@@ -341,10 +271,7 @@ export function useLibraryView() {
     expandedBreadcrumbs.value = next
   }
 
-  async function openMoveDialog(
-    item: MangaRow | AudioRow | VideoRow | null,
-    folder: Folder | null,
-  ) {
+  async function openMoveDialog(item: MangaRow | null, folder: Folder | null) {
     await performAction(async () => {
       await folderStore.fetchAll()
       pendingMoveItem.value = item
@@ -397,38 +324,18 @@ export function useLibraryView() {
       const item = pendingMoveItem.value
       if (!item) return
 
-      if ('pageCount' in item) {
-        await mangaStore.moveManga(item.id, folderId)
-      } else if ('artist' in item) {
-        await audioStore.moveAudio(item.id, folderId)
-      } else {
-        await videoStore.moveVideo(item.id, folderId)
-      }
+      await mangaStore.moveManga(item.id, folderId)
 
       await folderStore.fetchChildren(currentFolderId.value)
       closeMoveDialog()
     })
   }
 
-  function handleMangaClick(item: MangaRow | AudioRow | VideoRow) {
-    if ('pageCount' in item) {
-      openManga(item)
-    }
-  }
-
-  function moveMedia(item: MangaRow | AudioRow | VideoRow) {
+  function moveMedia(item: MangaRow) {
     void openMoveDialog(item, null)
   }
 
-  function deleteManga(item: MangaRow | VideoRow, anchor: MenuAnchor) {
-    if (!('pageCount' in item)) return
-
-    openDeleteDialog(null, item, anchor)
-  }
-
-  function deleteVideo(item: MangaRow | VideoRow, anchor: MenuAnchor) {
-    if ('pageCount' in item) return
-
+  function deleteManga(item: MangaRow, anchor: MenuAnchor) {
     openDeleteDialog(null, item, anchor)
   }
 
@@ -486,11 +393,7 @@ export function useLibraryView() {
     renamingFolder.value = null
   }
 
-  function openDeleteDialog(
-    folder: Folder | null,
-    media: MangaRow | VideoRow | null,
-    anchor: MenuAnchor,
-  ) {
+  function openDeleteDialog(folder: Folder | null, media: MangaRow | null, anchor: MenuAnchor) {
     actionError.value = null
     closeUploadDialog()
     closeFolderDialog()
@@ -547,21 +450,13 @@ export function useLibraryView() {
           folderStore.fetchChildren(currentFolderId.value),
           folderStore.fetchAll(),
           mangaStore.fetchLibrary(),
-          audioStore.fetchLibrary(),
-          videoStore.fetchLibrary(),
         ])
         closeDeleteFolderDialog()
         return
       }
 
-      if (deletingMedia.value && 'pageCount' in deletingMedia.value) {
-        await mangaStore.removeManga(deletingMedia.value.id)
-        closeDeleteFolderDialog()
-        return
-      }
-
       if (deletingMedia.value) {
-        await videoStore.removeVideo(deletingMedia.value.id)
+        await mangaStore.removeManga(deletingMedia.value.id)
         closeDeleteFolderDialog()
       }
     })
@@ -601,8 +496,6 @@ export function useLibraryView() {
   function refreshAfterUpload() {
     void Promise.all([
       mangaStore.fetchLibrary(),
-      audioStore.fetchLibrary(),
-      videoStore.fetchLibrary(),
       folderStore.fetchChildren(currentFolderId.value),
       folderStore.fetchAll(),
     ])
@@ -638,11 +531,8 @@ export function useLibraryView() {
 
   return {
     mangaStore,
-    audioStore,
-    videoStore,
     uploadStore,
     folderStore,
-    mediaFilter,
     searchQuery,
     scrollContainer,
     actionError,
@@ -665,15 +555,12 @@ export function useLibraryView() {
     pendingMoveFolder,
     expandedBreadcrumbs,
     filteredManga,
-    filteredAudio,
-    filteredVideo,
     totalMedia,
     currentFolder,
     folderCoverChapters,
     filteredFolders,
     clearFilters,
     hasVisibleMedia,
-    floatingButtonsBottomClass,
     moveDestinationOptions,
     movingSubjectName,
     deletingSubjectName,
@@ -691,16 +578,12 @@ export function useLibraryView() {
     openMoveDialog,
     closeMoveDialog,
     selectMoveDestination,
-    videoStats,
-    handleMangaClick,
-    playAudio,
-    openVideo,
+    openManga,
     moveMedia,
     renameFolder,
     moveFolder,
     deleteFolder,
     deleteManga,
-    deleteVideo,
     openActionDialog,
     closeActionDialog,
     toggleActionDialog,
