@@ -22,9 +22,11 @@ DATA_DIR="${DEPLOY_DATA_DIR:-/var/lib/ohara}"
 CONFIG_DIR="${DEPLOY_CONFIG_DIR:-/etc/ohara}"
 BINARY_NAME="${DEPLOY_BINARY_NAME:-ohara}"
 SERVICE_NAME="${DEPLOY_SERVICE_NAME:-ohara}"
+PUBLIC_ORIGIN="${DEPLOY_PUBLIC_ORIGIN:-}"
 DEPLOY_PASSWORD="${DEPLOY_PASSWORD:-}"
 DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 INSTALL_SCRIPT_TMP=""
+BUNDLED_COMPANION=""
 DEPLOY_START_SECONDS=$SECONDS
 
 SERVER="${SERVER//$'\r'/}"
@@ -38,6 +40,9 @@ DEPLOY_PASSWORD="${DEPLOY_PASSWORD//$'\r'/}"
 cleanup() {
 	if [[ -n "$INSTALL_SCRIPT_TMP" && -f "$INSTALL_SCRIPT_TMP" ]]; then
 		rm -f "$INSTALL_SCRIPT_TMP"
+	fi
+	if [[ -n "$BUNDLED_COMPANION" && -f "$BUNDLED_COMPANION" ]]; then
+		rm -f "$BUNDLED_COMPANION"
 	fi
 }
 trap cleanup EXIT
@@ -60,6 +65,10 @@ fi
 if [[ "$SERVER" == *"://"* ]]; then
 	echo "Error: Invalid deploy target '$SERVER'."
 	echo "Use user@host (without http:// or https://)."
+	exit 1
+fi
+if [[ -n "$PUBLIC_ORIGIN" && ! "$PUBLIC_ORIGIN" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+	echo "Error: DEPLOY_PUBLIC_ORIGIN must be an HTTPS origin without a URL path."
 	exit 1
 fi
 
@@ -96,7 +105,18 @@ npm --prefix src/frontend run build:embed
 
 mkdir -p dist
 cd src/backend
+echo "Building Windows LAN companion..."
+COMPANION_FLAGS="-H=windowsgui -X main.defaultMode=lan-setup"
+if [[ -n "$PUBLIC_ORIGIN" ]]; then
+	COMPANION_FLAGS+=" -X main.lanSetupServer=$PUBLIC_ORIGIN"
+fi
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "$COMPANION_FLAGS" -o ../../dist/ohara-lan.exe ./cmd
+mkdir -p ui/dist/downloads
+BUNDLED_COMPANION="$REPO_ROOT/src/backend/ui/dist/downloads/ohara-lan.exe"
+cp ../../dist/ohara-lan.exe "$BUNDLED_COMPANION"
 GOOS=linux GOARCH=amd64 go build -o "../../dist/$BINARY_NAME" ./cmd
+rm -f "$BUNDLED_COMPANION"
+BUNDLED_COMPANION=""
 cd ../..
 
 echo "Step 1/3: Uploading binary to temporary storage..."

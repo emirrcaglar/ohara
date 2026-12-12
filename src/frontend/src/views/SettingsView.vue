@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { usePreferencesStore } from '../stores/preferences'
+import { useAuthStore } from '../stores/auth'
 import { useTheme } from '../composables/useTheme'
+import { createLANToken, revokeLANToken } from '../api/lan'
+import LANSetupPanel from '../components/LANSetupPanel.vue'
+import { X } from 'lucide-vue-next'
 
 const preferencesStore = usePreferencesStore()
+const auth = useAuthStore()
+const route = useRoute()
 const { isLight, toggleTheme } = useTheme()
 const { rightToLeftSwipeForManga, scrollReadingForManga, isLoading, error } =
   storeToRefs(preferencesStore)
@@ -13,8 +20,43 @@ const isSavingPreference = ref(false)
 
 const preferenceError = computed(() => error.value)
 const isLoadingPreferences = computed(() => isLoading.value && !preferencesStore.hasLoaded)
+const lanToken = ref('')
+const lanStatus = ref('')
+const lanBusy = ref(false)
+const lanDialog = ref<HTMLDialogElement>()
+const lanDialogOpen = ref(false)
+const pcLibrary = ref<HTMLElement>()
+
+function openLANSetup() {
+  lanDialogOpen.value = true
+  lanDialog.value?.showModal()
+}
+
+function launchLANCompanion() {
+  window.location.href = 'ohara-lan://setup'
+}
+
+async function changeLANToken(revoke: boolean) {
+  lanBusy.value = true
+  lanToken.value = ''
+  lanStatus.value = ''
+  try {
+    if (revoke) {
+      await revokeLANToken()
+      lanStatus.value = 'LAN sync token revoked.'
+    } else {
+      lanToken.value = (await createLANToken()).token
+      lanStatus.value = 'New token created. Any previous token is now invalid.'
+    }
+  } catch {
+    lanStatus.value = 'Could not update the LAN sync token. Please try again.'
+  } finally {
+    lanBusy.value = false
+  }
+}
 
 onMounted(() => {
+  if (route.hash === '#pc-library') pcLibrary.value?.scrollIntoView()
   if (!preferencesStore.hasLoaded) {
     void preferencesStore.loadPreferences()
   }
@@ -275,8 +317,103 @@ async function toggleScrollReadingForManga() {
           </div>
         </div>
       </div>
+      <section
+        v-if="!auth.user?.lan"
+        id="pc-library"
+        ref="pcLibrary"
+        class="space-y-4 bg-surface-container-low p-6"
+      >
+        <h2 class="text-xl font-bold uppercase">PC library</h2>
+        <p class="text-sm text-on-surface-variant">
+          Read manga stored on your Windows PC, here or on another device at home. Open setup on the
+          PC with the files. Your manga stays there.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <a
+            href="ohara-lan://setup"
+            class="bg-primary-container px-4 py-2 font-semibold text-on-primary-container"
+            @click="openLANSetup"
+          >
+            Open sharing setup
+          </a>
+          <a href="/downloads/ohara-lan.exe" class="bg-surface-container-high px-4 py-2">
+            Download for Windows
+          </a>
+        </div>
+        <p class="text-sm text-on-surface-variant">
+          First time? Download and run the companion once. Then click
+          <strong>Open sharing setup</strong> here.
+        </p>
+        <details class="space-y-3 bg-surface-container p-3 text-sm">
+          <summary class="cursor-pointer font-semibold">Manage reading sync</summary>
+          <p class="text-on-surface-variant">
+            Sync is optional. Use a token to connect the PC library to this account. Creating a new
+            token or revoking the current one stops sync for any PC using the old token.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              :disabled="lanBusy"
+              class="bg-primary-container px-4 py-2 text-on-primary-container disabled:opacity-50"
+              @click="changeLANToken(false)"
+            >
+              Generate sync token
+            </button>
+            <button
+              type="button"
+              :disabled="lanBusy"
+              class="bg-surface-container-high px-4 py-2 disabled:opacity-50"
+              @click="changeLANToken(true)"
+            >
+              Revoke token
+            </button>
+          </div>
+          <p v-if="lanStatus" role="status" class="text-sm">{{ lanStatus }}</p>
+          <label v-if="lanToken" class="block space-y-2 text-sm">
+            <span>Copy this token into the reading sync field in sharing setup.</span>
+            <input
+              :value="lanToken"
+              readonly
+              spellcheck="false"
+              class="w-full bg-surface-container-high p-2 font-mono"
+              @focus="($event.target as HTMLInputElement).select()"
+            />
+          </label>
+        </details>
+      </section>
+      <p v-else class="text-sm text-on-surface-variant">
+        To sync your reading progress to your Ohara account, turn on reading sync in sharing setup.
+      </p>
     </section>
   </main>
+  <dialog
+    ref="lanDialog"
+    aria-labelledby="lan-setup-title"
+    class="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto border border-outline-variant border-l-4 border-l-primary-container bg-surface p-0 text-on-surface shadow-xl backdrop:bg-background/80"
+    @close="lanDialogOpen = false"
+  >
+    <header
+      class="flex items-start justify-between gap-4 border-b border-outline-variant/40 bg-surface-container-low p-5"
+    >
+      <div>
+        <p class="mb-1 text-xs font-bold uppercase tracking-widest text-secondary">PC library</p>
+        <h2 id="lan-setup-title" class="text-2xl font-black uppercase tracking-tight">
+          Read from this PC
+        </h2>
+      </div>
+      <button
+        type="button"
+        class="sharp-focus p-2 text-on-surface-variant hover:bg-surface-container-high"
+        aria-label="Close LAN setup"
+        @click="lanDialog?.close()"
+      >
+        <X class="h-5 w-5" aria-hidden="true" />
+      </button>
+    </header>
+    <div class="space-y-4 p-5">
+      <LANSetupPanel v-if="lanDialogOpen" website @launch="launchLANCompanion" />
+    </div>
+  </dialog>
 </template>
 
 <style scoped>

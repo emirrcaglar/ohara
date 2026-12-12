@@ -255,6 +255,7 @@ onUnmounted(() => {
               <span class="tracking-widest">LOGOUT</span>
             </button>
             <button
+              v-if="!authStore.user?.lan"
               type="button"
               class="w-full bg-transparent text-secondary border border-secondary py-3 flex items-center justify-center gap-3 active:scale-95 transition-transform mt-1"
               @click="openPasswordModal"

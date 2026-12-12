@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"ohara/src/internal/db"
 )
@@ -17,6 +18,10 @@ func TestMangaOnlyLibrary(t *testing.T) {
 	}
 	defer database.Close()
 	user, err := database.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := database.CreateSession(user.ID, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +55,7 @@ func TestMangaOnlyLibrary(t *testing.T) {
 		{"POST", "/api/uploads/init", `{"filename":"chapter.CBZ","size":1}`, 200},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-		req.AddCookie(&http.Cookie{Name: "session", Value: user.Username})
+		req.AddCookie(&http.Cookie{Name: "session", Value: session})
 		res := httptest.NewRecorder()
 		routes.ServeHTTP(res, req)
 		if res.Code != tc.status {

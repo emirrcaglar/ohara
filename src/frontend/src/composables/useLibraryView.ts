@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useMangaStore } from '../stores/manga'
 import { useUploadStore } from '../stores/upload'
 import { useFolderStore } from '../stores/folder'
+import { useAuthStore } from '../stores/auth'
 import type { MangaRow, Folder } from '../types/api'
 import { folderSlug } from './useLibrarySlugs'
 import { matchesMangaSearch } from '../utils/mangaMetadata'
@@ -20,6 +21,8 @@ export function useLibraryView() {
   const mangaStore = useMangaStore()
   const uploadStore = useUploadStore()
   const folderStore = useFolderStore()
+  const auth = useAuthStore()
+  const localLibrary = computed(() => auth.user?.lan === true)
 
   const searchQuery = ref('')
   const scrollContainer = ref<HTMLElement | null>(null)
@@ -122,7 +125,7 @@ export function useLibraryView() {
     uploadStore.setOnComplete(refreshAfterUpload)
     mangaStore.fetchLibrary()
     void folderStore.fetchAll().catch(() => {})
-    uploadStore.fetchPendingTransfers()
+    if (!localLibrary.value) uploadStore.fetchPendingTransfers()
     window.addEventListener('keydown', handleGlobalKeydown)
   })
 
@@ -530,6 +533,7 @@ export function useLibraryView() {
   }
 
   return {
+    localLibrary,
     mangaStore,
     uploadStore,
     folderStore,

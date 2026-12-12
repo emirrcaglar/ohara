@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/signal"
 	"time"
-
 
 	"ohara/src/internal/covers"
 	"ohara/src/internal/db"
@@ -15,7 +16,31 @@ import (
 
 const dataDir = "app-data"
 
+// A desktop build can opt into opening the LAN setup UI when double-clicked.
+var defaultMode string
+
+func interruptContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
+
 func main() {
+	if defaultMode == "lan-setup" {
+		handled, err := handleDesktopLANCommand(os.Args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if handled {
+			return
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "lan" {
+		if err := runLAN(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := logger.New(500)
 
 	database, err := db.Init(dataDir)

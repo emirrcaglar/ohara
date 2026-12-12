@@ -7,6 +7,7 @@ const props = defineProps<{
   coverUrl?: string
   stats?: string
   category?: string
+  readOnly?: boolean
 }>()
 
 interface MenuAnchor {
@@ -74,7 +75,7 @@ function deleteItem(event: MouseEvent) {
           >{{ manga.fileExtension }}</span
         >
 
-        <div class="relative">
+        <div v-if="!readOnly" class="relative">
           <button
             class="flex h-7 w-7 items-center justify-center bg-surface-container-high/90 text-on-surface transition-colors hover:bg-surface-container-highest"
             type="button"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 type FolderHandler struct {
 	DB  *db.DB
 	Log *logger.Logger
+	LAN bool
 }
 
 type FolderResponse struct {
@@ -72,7 +74,7 @@ func (h *FolderHandler) HandleFolderList(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(FolderListResponse{
-		Items: folderRowsToResponse(items),
+		Items: h.visibleFolders(items),
 		Path:  folderRowsToResponse(path),
 	})
 }
@@ -89,9 +91,16 @@ func (h *FolderHandler) HandleFolderAll(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(FolderListResponse{
-		Items: folderRowsToResponse(items),
+		Items: h.visibleFolders(items),
 		Path:  []FolderResponse{},
 	})
+}
+
+func (h *FolderHandler) visibleFolders(items []db.FolderRow) []FolderResponse {
+	if h.LAN {
+		items = slices.DeleteFunc(items, func(row db.FolderRow) bool { return row.ObjectCount == 0 })
+	}
+	return folderRowsToResponse(items)
 }
 
 func (h *FolderHandler) HandleFolderCreate(w http.ResponseWriter, r *http.Request) {

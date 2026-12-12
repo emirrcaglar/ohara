@@ -19,7 +19,7 @@ const authStore = useAuthStore()
 const navItems = [
   { name: 'Home', icon: House, path: '/' },
   { name: 'Library', icon: Library, path: '/library' },
-  { name: 'Settings', icon: Settings, path: '/settings', adminOnly: true },
+  { name: 'Settings', icon: Settings, path: '/settings' },
   { name: 'Logs', icon: Terminal, path: '/logs', adminOnly: true },
 ]
 

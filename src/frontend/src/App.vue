@@ -9,7 +9,7 @@ import { useUploadStore } from './stores/upload'
 const authStore = useAuthStore()
 const uploadStore = useUploadStore()
 watch(
-  () => authStore.user?.id ?? null,
+  () => (authStore.user?.lan ? null : (authStore.user?.id ?? null)),
   (id) => uploadStore.initialize(id),
   { immediate: true },
 )

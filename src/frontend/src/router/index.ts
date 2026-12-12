@@ -16,6 +16,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../views/ReaderView.vue'),
   },
   {
+    name: 'lan-resume',
+    path: '/lan/read/:fingerprint([a-f0-9]{64})',
+    component: () => import('../views/LANResumeView.vue'),
+  },
+  {
     path: '/logs',
     component: () => import('../views/LogsView.vue'),
     meta: { requiresAdmin: true },
@@ -33,7 +38,6 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/settings',
     component: () => import('../views/SettingsView.vue'),
-    meta: { requiresAdmin: true },
   },
   {
     path: '/network',
@@ -60,14 +64,20 @@ router.beforeEach(async (to) => {
   }
 
   if (!to.meta.public && !authStore.isAuthenticated) {
+    if (to.name === 'lan-resume') {
+      return { path: '/login', query: { chapter: String(to.params.fingerprint) } }
+    }
     return '/login'
   }
+
+  if (to.name === 'lan-resume' && !authStore.user?.lan) return '/'
 
   if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
     return '/'
   }
 
   if ((to.path === '/login' || to.path === '/register') && authStore.isAuthenticated) {
+    if (authStore.user?.lan && to.query.local === '1') return '/library'
     return '/'
   }
 })

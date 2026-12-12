@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
+const chapter = computed(() => {
+  const value = route.query.chapter
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : ''
+})
+const localLogin = computed(() => Boolean(chapter.value) || route.query.local === '1')
 
-const systemId = ref('')
+const systemId = ref(localLogin.value ? 'reader' : '')
 const accessKey = ref('')
 const error = ref('')
 const isLoading = ref(false)
@@ -16,7 +22,11 @@ async function handleSubmit() {
   isLoading.value = true
   try {
     await authStore.login(systemId.value, accessKey.value)
-    router.push('/')
+    if (authStore.user?.lan && chapter.value) {
+      await router.replace({ name: 'lan-resume', params: { fingerprint: chapter.value } })
+    } else {
+      await router.replace(authStore.user?.lan && localLogin.value ? '/library' : '/')
+    }
   } catch (err: unknown) {
     error.value = err instanceof Error ? err.message : 'Authentication failed'
   } finally {
@@ -56,12 +66,15 @@ async function handleSubmit() {
         <div class="flex justify-between items-start mb-10">
           <div>
             <h2 class="text-xs font-bold uppercase tracking-tighter text-on-surface">
-              System Authorization
+              {{ localLogin ? 'Sign in to the PC library' : 'System Authorization' }}
             </h2>
             <div class="h-[2px] w-8 bg-secondary-container mt-1"></div>
           </div>
         </div>
 
+        <p v-if="localLogin" class="mb-8 text-sm text-on-surface-variant">
+          Use the local reader password shown in Ohara’s sharing setup.
+        </p>
         <div
           v-if="error"
           class="mb-6 p-4 bg-error-container text-on-error-container text-xs font-bold uppercase border-l-4 border-error"
@@ -134,6 +147,7 @@ async function handleSubmit() {
               </template>
             </button>
             <div
+              v-if="!localLogin"
               class="flex justify-between items-center text-[12px] font-bold uppercase tracking-tighter"
             >
               <RouterLink
@@ -146,7 +160,10 @@ async function handleSubmit() {
           </div>
         </form>
 
-        <div class="mt-12 grid grid-cols-2 gap-4 border-t-2 border-outline-variant/10 pt-8">
+        <div
+          v-if="!localLogin"
+          class="mt-12 grid grid-cols-2 gap-4 border-t-2 border-outline-variant/10 pt-8"
+        >
           <div class="bg-surface-container-low p-4 flex flex-col gap-1">
             <span class="text-[8px] font-bold text-surface-variant uppercase">Server Status</span>
             <div class="flex items-center gap-2">

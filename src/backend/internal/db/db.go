@@ -16,11 +16,19 @@ type DB struct {
 }
 
 func Init(dataDir string) (*DB, error) {
+	return openDatabase(dataDir, "ohara.db", true)
+}
+
+func InitLAN(dataDir string) (*DB, error) {
+	return openDatabase(dataDir, "ohara-lan.db", false)
+}
+
+func openDatabase(dataDir, filename string, seedAdmin bool) (*DB, error) {
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create data directory %q: %w", dataDir, err)
 	}
 
-	dbPath := filepath.Join(dataDir, "ohara.db")
+	dbPath := filepath.Join(dataDir, filename)
 	dsn := dbPath + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -34,7 +42,7 @@ func Init(dataDir string) (*DB, error) {
 		return nil, err
 	}
 
-	defaultAdminCreated, err := migrate(conn)
+	defaultAdminCreated, err := migrate(conn, seedAdmin)
 	if err != nil {
 		conn.Close()
 		return nil, err
@@ -47,7 +55,7 @@ func (db *DB) DefaultAdminCreated() bool {
 	return db.defaultAdminCreated
 }
 
-func migrate(conn *sql.DB) (bool, error) {
+func migrate(conn *sql.DB, seedAdmin bool) (bool, error) {
 	if err := migrateFolderNaming(conn); err != nil {
 		return false, err
 	}
@@ -66,9 +74,12 @@ func migrate(conn *sql.DB) (bool, error) {
 		return false, err
 	}
 
-	defaultAdminCreated, err := seedDefaultAdmin(conn)
-	if err != nil {
-		return false, err
+	var defaultAdminCreated bool
+	if seedAdmin {
+		defaultAdminCreated, err = seedDefaultAdmin(conn)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	_, err = conn.Exec(`
@@ -100,6 +111,41 @@ func migrate(conn *sql.DB) (bool, error) {
 			page       INTEGER  NOT NULL DEFAULT 0,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY (user_id, manga_id)
+		);
+
+		CREATE TABLE IF NOT EXISTS web_sessions (
+			token_hash BLOB PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS lan_tokens (
+			user_id INTEGER PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,
+			token_hash BLOB NOT NULL UNIQUE
+		);
+
+		CREATE TABLE IF NOT EXISTS lan_history (
+			user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+			fingerprint TEXT NOT NULL,
+			filename TEXT NOT NULL,
+			page_count INTEGER NOT NULL,
+			page INTEGER NOT NULL,
+			read_at DATETIME NOT NULL,
+			PRIMARY KEY (user_id, fingerprint)
+		);
+		CREATE INDEX IF NOT EXISTS idx_lan_history_fingerprint ON lan_history(fingerprint);
+
+		CREATE TABLE IF NOT EXISTS manga_fingerprints (
+			manga_id INTEGER PRIMARY KEY REFERENCES manga(id) ON DELETE CASCADE,
+			file_size INTEGER NOT NULL,
+			modified_ns INTEGER NOT NULL,
+			fingerprint TEXT NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS lan_binding (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			server TEXT NOT NULL,
+			user_id INTEGER NOT NULL
 		);
 
 		CREATE TABLE IF NOT EXISTS preferences (
@@ -205,6 +251,7 @@ func migrate(conn *sql.DB) (bool, error) {
 		{"series_title", "TEXT NOT NULL DEFAULT ''"},
 		{"metadata_json", "TEXT NOT NULL DEFAULT 'null'"},
 		{"parser_version", "TEXT NOT NULL DEFAULT ''"},
+		{"available", "INTEGER NOT NULL DEFAULT 1"},
 	} {
 		if err := addColumnIfMissing(conn, "manga", column.name, column.definition); err != nil {
 			return false, err

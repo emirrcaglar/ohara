@@ -17,9 +17,10 @@ import (
 )
 
 type MangaHandler struct {
-	DB     *db.DB
-	Log    *logger.Logger
-	Covers *covers.Cache
+	DB             *db.DB
+	Log            *logger.Logger
+	Covers         *covers.Cache
+	OpenLANArchive func(int64) (*manga.Archive, error)
 }
 
 func (h *MangaHandler) mangaByID(idStr string) (*db.MangaRow, int, error) {
@@ -134,7 +135,13 @@ func (h *MangaHandler) HandleMangaCover(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *MangaHandler) serveMangaPage(w http.ResponseWriter, r *http.Request, m *db.MangaRow, pageIndex int, cacheControl string) {
-	archive, err := manga.Open(m.Path)
+	var archive *manga.Archive
+	var err error
+	if h.OpenLANArchive != nil {
+		archive, err = h.OpenLANArchive(m.ID)
+	} else {
+		archive, err = manga.Open(m.Path)
+	}
 	if err != nil {
 		http.Error(w, "Page not found", http.StatusNotFound)
 		return
@@ -231,7 +238,7 @@ func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Reques
 	}
 
 	pageIndex, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || pageIndex < 0 {
+	if err != nil || pageIndex < 0 || (h.OpenLANArchive != nil && pageIndex >= m.PageCount) {
 		http.Error(w, "Invalid page number", http.StatusBadRequest)
 		return
 	}

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Folder, MangaRow } from '../types/api'
 import { getMangaCoverUrl } from '../api/manga'
 
-const props = defineProps<{ folder: Folder; coverChapter?: MangaRow }>()
+const props = defineProps<{ folder: Folder; coverChapter?: MangaRow; readOnly?: boolean }>()
 interface MenuAnchor {
   top: number
   right: number
@@ -120,7 +120,7 @@ function act(action: 'rename' | 'move' | 'delete') {
         </div>
       </div>
     </button>
-    <div ref="menuRef" class="absolute right-2 top-4">
+    <div v-if="!readOnly" ref="menuRef" class="absolute right-2 top-4">
       <button
         ref="menuButton"
         type="button"

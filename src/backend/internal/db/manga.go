@@ -47,6 +47,7 @@ func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 		       m.series_title, m.metadata_json, m.parser_version
 		FROM manga m
 		LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
+		WHERE m.available = 1
 		ORDER BY m.title
 	`, userID)
 	if err != nil {
@@ -75,7 +76,7 @@ func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 }
 
 func (db *DB) GetMangaByID(id int64) (*MangaRow, error) {
-	row := db.QueryRow(`SELECT id, path, folder_id, title, page_count, series_title, metadata_json, parser_version FROM manga WHERE id = ?`, id)
+	row := db.QueryRow(`SELECT id, path, folder_id, title, page_count, series_title, metadata_json, parser_version FROM manga WHERE id = ? AND available = 1`, id)
 	var m MangaRow
 	var folderID sql.NullInt64
 	var metadataJSON string
@@ -110,7 +111,7 @@ func (db *DB) MangaChapters(current *MangaRow) ([]ChapterSummary, error) {
 		return chapters, nil
 	}
 	rows, err := db.Query(`SELECT id, title, path, metadata_json, page_count FROM manga
-		WHERE folder_id IS ? AND series_title = ? COLLATE NOCASE AND page_count > 0 ORDER BY id`,
+		WHERE folder_id IS ? AND series_title = ? COLLATE NOCASE AND page_count > 0 AND available = 1 ORDER BY id`,
 		current.FolderID, current.SeriesTitle)
 	if err != nil {
 		return nil, err
@@ -146,9 +147,9 @@ func (db *DB) GetMangaProgress(userID, mangaID int64) (int, error) {
 func (db *DB) UpsertMangaProgress(userID, mangaID int64, page int) error {
 	_, err := db.Exec(`
 		INSERT INTO manga_progress (user_id, manga_id, page, updated_at)
-		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT (user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at
-	`, userID, mangaID, page)
+	`, userID, mangaID, page, time.Now().UTC())
 	return err
 }
 
@@ -161,6 +162,14 @@ func (db *DB) InsertMangaWithFolder(path, title string, pageCount int, folderID 
 }
 
 func (db *DB) InsertMangaWithMetadata(path, title string, pageCount int, folderID *int64, seriesTitle string, metadata *manga.Metadata, parserVersion string) (int64, error) {
+	return db.insertManga(path, title, pageCount, folderID, seriesTitle, metadata, parserVersion, true)
+}
+
+func (db *DB) InsertLANManga(path, title string, pageCount int, seriesTitle string, metadata manga.Metadata) (int64, error) {
+	return db.insertManga(path, title, pageCount, nil, seriesTitle, &metadata, manga.ParserVersion, false)
+}
+
+func (db *DB) insertManga(path, title string, pageCount int, folderID *int64, seriesTitle string, metadata *manga.Metadata, parserVersion string, available bool) (int64, error) {
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
 		return 0, err
@@ -190,9 +199,9 @@ func (db *DB) InsertMangaWithMetadata(path, title string, pageCount int, folderI
 	}
 
 	err = tx.QueryRow(`
-		INSERT INTO manga (path, title, page_count, folder_id, series_title, metadata_json, parser_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
-	`, path, title, pageCount, folderID, seriesTitle, string(metadataJSON), parserVersion).Scan(&id)
+		INSERT INTO manga (path, title, page_count, folder_id, series_title, metadata_json, parser_version, available)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+	`, path, title, pageCount, folderID, seriesTitle, string(metadataJSON), parserVersion, available).Scan(&id)
 	if err != nil {
 		return 0, err
 	}

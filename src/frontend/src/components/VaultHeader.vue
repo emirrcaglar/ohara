@@ -3,6 +3,7 @@ defineProps<{
   title: string
   folderCount: number
   mediaCount: number
+  readOnly?: boolean
 }>()
 defineEmits<{ createFolder: [] }>()
 </script>
@@ -21,6 +22,7 @@ defineEmits<{ createFolder: [] }>()
       </p>
     </div>
     <button
+      v-if="!readOnly"
       type="button"
       class="flex min-h-10 shrink-0 items-center gap-2 bg-surface-container-high px-3 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-highest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       @click="$emit('createFolder')"

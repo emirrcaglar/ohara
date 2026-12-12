@@ -27,7 +27,7 @@ func (db *DB) ListFolderChildren(parentID *int64) ([]FolderRow, error) {
 		       (
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
-		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
+		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id AND m.available = 1
 		       ) AS object_count
 		FROM folder c
 		WHERE `+where+`
@@ -59,7 +59,7 @@ func (db *DB) ListFolderAll() ([]FolderRow, error) {
 		       (
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
-		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
+		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id AND m.available = 1
 		       ) AS object_count
 		FROM folder c
 		ORDER BY c.name
@@ -143,7 +143,7 @@ func (db *DB) GetFolderByID(id int64) (*FolderRow, error) {
 		       (
 		         SELECT COUNT(*) FROM folder child WHERE child.parent_id = c.id
 		       ) + (
-		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id
+		         SELECT COUNT(*) FROM manga m WHERE m.folder_id = c.id AND m.available = 1
 		       ) AS object_count
 		FROM folder c
 		WHERE c.id = ?

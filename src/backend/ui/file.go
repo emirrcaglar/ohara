@@ -28,7 +28,14 @@ func SPAHandler() (http.Handler, error) {
 		file, err := distFS.Open(requestPath)
 		if err == nil {
 			file.Close()
-			setStaticCacheHeaders(w, requestPath)
+			if requestPath == "downloads/ohara-lan.exe" {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Content-Disposition", `attachment; filename="ohara-lan.exe"`)
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+			} else {
+				setStaticCacheHeaders(w, requestPath)
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

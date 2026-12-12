@@ -3,8 +3,13 @@ package manga
 
 import (
 	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,7 +22,7 @@ type Archive struct {
 	PageCount int     `json:"page_count"`
 	Pages     []*Page `json:"pages"`
 
-	closer *zip.ReadCloser
+	closer *os.File
 }
 
 type Page struct {
@@ -30,15 +35,34 @@ type Page struct {
 
 // Open opens an independent CBZ archive whose lifetime belongs to the caller.
 func Open(path string) (*Archive, error) {
-	r, err := zip.OpenReader(path)
+	file, err := os.Open(path)
 	if err != nil {
+		return nil, err
+	}
+	return OpenFile(file)
+}
+
+// OpenFile takes ownership of an already opened file, including on failure.
+func OpenFile(file *os.File) (*Archive, error) {
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		return nil, fmt.Errorf("archive is not a regular file")
+	}
+	r, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		file.Close()
 		return nil, err
 	}
 
 	archive := &Archive{
-		FilePath: path,
-		Title:    strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
-		closer:   r,
+		FilePath: file.Name(),
+		Title:    strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name())),
+		closer:   file,
 		Pages:    make([]*Page, 0),
 	}
 	var validFiles []*zip.File
@@ -61,6 +85,38 @@ func Open(path string) (*Archive, error) {
 
 	archive.PageCount = len(archive.Pages)
 	return archive, nil
+}
+
+// Fingerprint identifies the ordered image bytes, independent of archive name,
+// compression settings, and metadata. Length prefixes preserve page boundaries.
+func (a *Archive) Fingerprint(ctx context.Context) (string, error) {
+	digest := sha256.New()
+	buffer := make([]byte, 64*1024)
+	var size [8]byte
+	for _, page := range a.Pages {
+		binary.BigEndian.PutUint64(size[:], page.Size)
+		digest.Write(size[:])
+		reader, err := page.source.Open()
+		if err != nil {
+			return "", err
+		}
+		for {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			var n int
+			n, err = reader.Read(buffer)
+			digest.Write(buffer[:n])
+			if err != nil {
+				break
+			}
+		}
+		reader.Close()
+		if err != io.EOF {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // OpenPage returns a page reader that the caller must close before the archive.

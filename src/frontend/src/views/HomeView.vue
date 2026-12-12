@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, BookOpen, History, RefreshCw } from 'lucide-vue-next'
+import { RouterLink } from 'vue-router'
 import { fetchMangaLibrary, getMangaCoverUrl } from '../api/manga'
+import { fetchLANHistory, type LANReadingHistory } from '../api/lan'
+import LANReadButton from '../components/LANReadButton.vue'
+import { useAuthStore } from '../stores/auth'
 import type { MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 
-const library = ref<MangaRow[]>([])
+type HistoryChapter = MangaRow & { lanFingerprint?: string }
+
+const auth = useAuthStore()
+const library = ref<HistoryChapter[]>([])
 const chapters = computed(() =>
   library.value
     .filter(
-      (chapter): chapter is MangaRow & { updatedAt: string } =>
+      (chapter): chapter is HistoryChapter & { updatedAt: string } =>
         chapter.pageCount > 0 &&
         typeof chapter.updatedAt === 'string' &&
         Number.isFinite(Date.parse(chapter.updatedAt)),
@@ -27,11 +34,33 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
   timeStyle: 'short',
 })
 
+function localHistoryChapter(entry: LANReadingHistory, index: number): HistoryChapter {
+  return {
+    id: -index - 1,
+    lanFingerprint: entry.fingerprint,
+    folderId: null,
+    title: entry.seriesTitle,
+    seriesTitle: entry.seriesTitle,
+    fileName: entry.filename,
+    metadata: entry.metadata,
+    parserVersion: '',
+    path: '',
+    pageCount: entry.pageCount,
+    currentPage: entry.progress.page,
+    fileExtension: '.cbz',
+    updatedAt: entry.progress.readAt,
+  }
+}
+
 async function loadHistory() {
   loading.value = true
   error.value = false
   try {
-    library.value = (await fetchMangaLibrary()).items
+    const [hosted, lan] = await Promise.all([
+      fetchMangaLibrary(),
+      auth.user?.lan ? Promise.resolve([]) : fetchLANHistory(),
+    ])
+    library.value = [...hosted.items, ...lan.map(localHistoryChapter)]
     failedCovers.value.clear()
   } catch {
     error.value = true
@@ -122,8 +151,9 @@ onMounted(loadHistory)
       </div>
 
       <template v-else>
-        <RouterLink
-          :to="readerLink(latest)"
+        <component
+          :is="latest.lanFingerprint ? 'article' : RouterLink"
+          v-bind="latest.lanFingerprint ? {} : { to: readerLink(latest) }"
           class="home-link group mb-12 grid bg-surface-container-low hover:bg-surface-container-high sm:grid-cols-[minmax(0,1fr)_2fr] lg:grid-cols-[minmax(0,1fr)_3fr]"
         >
           <div
@@ -131,7 +161,7 @@ onMounted(loadHistory)
           >
             <BookOpen class="absolute h-12 w-12 text-outline" aria-hidden="true" />
             <img
-              v-if="!failedCovers.has(latest.id)"
+              v-if="!latest.lanFingerprint && !failedCovers.has(latest.id)"
               :src="getMangaCoverUrl(latest.id)"
               alt=""
               class="relative h-full w-full object-cover"
@@ -155,6 +185,7 @@ onMounted(loadHistory)
               <p v-if="mangaSubtitle(latest)" class="mt-3 text-sm text-on-surface-variant">
                 {{ mangaSubtitle(latest) }}
               </p>
+              <p v-if="latest.lanFingerprint" class="mt-3 text-sm text-secondary">On your PC</p>
               <time
                 :datetime="latest.updatedAt"
                 class="mt-4 block text-xs text-on-surface-variant"
@@ -179,12 +210,14 @@ onMounted(loadHistory)
                 ></div>
               </div>
               <span
+                v-if="!latest.lanFingerprint"
                 class="inline-flex items-center gap-4 bg-primary-container px-6 py-4 text-sm font-bold uppercase text-on-primary-container group-hover:bg-primary"
                 >Resume reading <ArrowRight class="h-4 w-4" aria-hidden="true"
               /></span>
+              <LANReadButton v-else :fingerprint="latest.lanFingerprint" featured />
             </div>
           </div>
-        </RouterLink>
+        </component>
 
         <section v-if="earlier.length" aria-labelledby="earlier-title">
           <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -196,10 +229,11 @@ onMounted(loadHistory)
             >
           </div>
           <div class="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-6 xl:grid-cols-4">
-            <RouterLink
+            <component
               v-for="chapter in earlier"
-              :key="chapter.id"
-              :to="readerLink(chapter)"
+              :key="chapter.lanFingerprint ?? chapter.id"
+              :is="chapter.lanFingerprint ? 'article' : RouterLink"
+              v-bind="chapter.lanFingerprint ? {} : { to: readerLink(chapter) }"
               class="home-link group flex min-w-0 flex-col bg-surface-container-low hover:bg-surface-container-high"
             >
               <div
@@ -207,7 +241,7 @@ onMounted(loadHistory)
               >
                 <BookOpen class="absolute h-10 w-10 text-outline" aria-hidden="true" />
                 <img
-                  v-if="!failedCovers.has(chapter.id)"
+                  v-if="!chapter.lanFingerprint && !failedCovers.has(chapter.id)"
                   :src="getMangaCoverUrl(chapter.id)"
                   alt=""
                   class="relative h-full w-full object-cover"
@@ -231,6 +265,7 @@ onMounted(loadHistory)
                 <p v-if="mangaSubtitle(chapter)" class="text-xs text-on-surface-variant">
                   {{ mangaSubtitle(chapter) }}
                 </p>
+                <p v-if="chapter.lanFingerprint" class="text-xs text-secondary">On your PC</p>
                 <time :datetime="chapter.updatedAt" class="text-xs text-on-surface-variant">{{
                   readDate(chapter.updatedAt)
                 }}</time>
@@ -245,11 +280,18 @@ onMounted(loadHistory)
                     class="flex items-center justify-between gap-2 text-xs text-on-surface-variant"
                   >
                     <span>Page {{ pageNumber(chapter) }} / {{ chapter.pageCount }}</span
-                    ><ArrowRight class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                    ><ArrowRight
+                      v-if="!chapter.lanFingerprint"
+                      class="h-4 w-4 shrink-0 text-primary"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div v-if="chapter.lanFingerprint" class="mt-2">
+                    <LANReadButton :fingerprint="chapter.lanFingerprint" />
                   </div>
                 </div>
               </div>
-            </RouterLink>
+            </component>
           </div>
         </section>
       </template>

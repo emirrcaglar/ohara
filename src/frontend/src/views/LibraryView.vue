@@ -10,6 +10,7 @@ import { getMangaCoverUrl } from '../api/manga'
 import { useLibraryView } from '../composables/useLibraryView'
 
 const {
+  localLibrary,
   mangaStore,
   uploadStore,
   folderStore,
@@ -112,7 +113,8 @@ const {
         </nav>
 
         <VaultHeader
-          :title="currentFolder?.name ?? 'Library'"
+          :title="currentFolder?.name ?? (localLibrary ? 'LAN library' : 'Library')"
+          :read-only="localLibrary"
           :folder-count="folderStore.folders.length"
           :media-count="totalMedia"
           @create-folder="openFolderDialog"
@@ -177,6 +179,7 @@ const {
                 :key="folder.id"
                 :folder="folder"
                 :cover-chapter="folderCoverChapters.get(folder.id)"
+                :read-only="localLibrary"
                 @open="openFolder"
                 @rename="renameFolder"
                 @move="moveFolder"
@@ -201,6 +204,7 @@ const {
                 :key="`manga-${manga.id}`"
                 :manga="manga"
                 :coverUrl="getMangaCoverUrl(manga.id)"
+                :read-only="localLibrary"
                 category="MANGA_ARCHIVE"
                 :stats="`${manga.currentPage} / ${manga.pageCount} PAGES`"
                 @click="openManga"
@@ -228,6 +232,12 @@ const {
               >
                 Clear filters
               </button>
+            </template>
+            <template v-else-if="localLibrary">
+              <h2 class="text-2xl font-bold uppercase tracking-tight">No local manga here</h2>
+              <p class="mt-3 text-sm text-on-surface-variant">
+                Add CBZ files to a shared folder on the PC, then refresh after the next scan.
+              </p>
             </template>
             <template v-else>
               <h2 class="text-2xl font-bold uppercase tracking-tight">Room for your collection</h2>
@@ -270,6 +280,7 @@ const {
       ></button>
 
       <div
+        v-if="!localLibrary"
         class="fixed right-6 z-40 flex flex-col gap-3 bottom-[calc(1.5rem+env(safe-area-inset-bottom))]"
       >
         <button

@@ -8,6 +8,7 @@ export interface User {
   role: string
   isApproved: boolean
   pfp: number
+  lan?: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {

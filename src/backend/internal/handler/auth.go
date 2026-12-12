@@ -14,6 +14,7 @@ import (
 type AuthHandler struct {
 	DB  *db.DB
 	Log *logger.Logger
+	LAN bool
 }
 
 type LoginRequest struct {
@@ -74,18 +75,40 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		h.Log.Info("[auth] login success username=%s role=%s", user.Username, user.Role)
 	}
 
-	// TODO: JWT will be used
+	if err := h.setSession(w, r, user.ID); err != nil {
+		http.Error(w, "Failed to create session", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *AuthHandler) CookieName() string {
+	if h.LAN {
+		return "ohara_lan_session"
+	}
+	return "session"
+}
+
+func (h *AuthHandler) setSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+	lifetime := 24 * time.Hour
+	if h.LAN {
+		lifetime = 30 * 24 * time.Hour
+	}
+	expires := time.Now().Add(lifetime)
+	token, err := h.DB.CreateSession(userID, expires)
+	if err != nil {
+		return err
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
-		Value:    user.Username,
+		Name:     h.CookieName(),
+		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(24 * time.Hour),
+		Expires:  expires,
 	})
-
-	w.WriteHeader(http.StatusOK)
+	return nil
 }
 
 func (h *AuthHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
@@ -135,11 +158,17 @@ func (h *AuthHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(h.CookieName()); err == nil {
+		if err := h.DB.DeleteSession(cookie.Value); err != nil {
+			http.Error(w, "Failed to end session", http.StatusInternalServerError)
+			return
+		}
+	}
 	if h.Log != nil {
 		h.Log.Info("[auth] logout")
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
+		Name:     h.CookieName(),
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
@@ -199,6 +228,10 @@ func (h *AuthHandler) HandleUpdatePassword(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
 	}
+	if err := h.setSession(w, r, user.ID); err != nil {
+		http.Error(w, "Sign in with your new password", http.StatusInternalServerError)
+		return
+	}
 
 	if h.Log != nil {
 		h.Log.Info("[auth] password update success username=%s", user.Username)
@@ -254,7 +287,7 @@ func (h *AuthHandler) HandleUpdatePFP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) HandleMe(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie("session")
+	cookie, err := r.Cookie(h.CookieName())
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Warn("[auth] me missing session cookie")
@@ -263,7 +296,7 @@ func (h *AuthHandler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.DB.GetUserByUsername(cookie.Value)
+	user, err := h.DB.SessionUser(cookie.Value)
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Warn("[auth] me lookup failed username=%s err=%v", cookie.Value, err)
@@ -279,5 +312,6 @@ func (h *AuthHandler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		"role":       user.Role,
 		"isApproved": user.IsApproved,
 		"pfp":        user.PFP,
+		"lan":        h.LAN,
 	})
 }

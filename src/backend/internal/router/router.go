@@ -8,6 +8,7 @@ import (
 	"ohara/src/internal/covers"
 	"ohara/src/internal/db"
 	"ohara/src/internal/handler"
+	"ohara/src/internal/lanlibrary"
 	"ohara/src/internal/logger"
 	"ohara/src/internal/scanner"
 	"ohara/src/ui"
@@ -16,8 +17,12 @@ import (
 )
 
 func WithAuth(database *db.DB, log *logger.Logger, next http.HandlerFunc) http.HandlerFunc {
+	return withSessionCookie(database, log, "session", next)
+}
+
+func withSessionCookie(database *db.DB, log *logger.Logger, cookieName string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("session")
+		cookie, err := r.Cookie(cookieName)
 		if err != nil {
 			if log != nil {
 				log.Warn("[http] unauthorized path=%s reason=missing_session_cookie", r.URL.Path)
@@ -26,10 +31,10 @@ func WithAuth(database *db.DB, log *logger.Logger, next http.HandlerFunc) http.H
 			return
 		}
 
-		user, err := database.GetUserByUsername(cookie.Value)
-		if err != nil || !user.IsApproved {
+		user, err := database.SessionUser(cookie.Value)
+		if err != nil {
 			if log != nil {
-				log.Warn("[http] unauthorized path=%s reason=invalid_or_unapproved_user username=%s", r.URL.Path, cookie.Value)
+				log.Warn("[http] unauthorized path=%s reason=invalid_session", r.URL.Path)
 			}
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -71,39 +76,29 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 
 	mediaScanner := scanner.NewScanner(database, log)
 	uploadHandler := handler.NewUploadHandler(database, mediaScanner, log, dataDir)
+	lanHandler := &handler.LANHandler{DB: database, Log: log}
 
-	mux.HandleFunc("POST /api/auth/login", authHandler.HandleLogin)
+	setupReadingRoutes(mux, database, log, authHandler, mangaHandler, folderHandler, preferencesHandler)
+	mux.HandleFunc("POST /api/lan/token", WithAuth(database, log, lanHandler.CreateToken))
+	mux.HandleFunc("DELETE /api/lan/token", WithAuth(database, log, lanHandler.RevokeToken))
+	mux.HandleFunc("GET /api/lan/history", WithAuth(database, log, lanHandler.History))
+	mux.HandleFunc("GET /api/lan/account", lanHandler.Account)
+	mux.HandleFunc("POST /api/lan/sync", lanHandler.Sync)
+
 	mux.HandleFunc("POST /api/auth/register", authHandler.HandleRegister)
-	mux.HandleFunc("POST /api/auth/logout", authHandler.HandleLogout)
 	mux.HandleFunc("PUT /api/auth/password", WithAuth(database, log, authHandler.HandleUpdatePassword))
-	mux.HandleFunc("PUT /api/auth/pfp", WithAuth(database, log, authHandler.HandleUpdatePFP))
-	mux.HandleFunc("GET /api/auth/me", authHandler.HandleMe)
 
 	// Admin routes
 	mux.HandleFunc("GET /api/admin/users/pending", WithAuth(database, log, WithRole("admin", log, adminHandler.HandleListPendingUsers)))
 	mux.HandleFunc("POST /api/admin/users/{id}/approve", WithAuth(database, log, WithRole("admin", log, adminHandler.HandleApproveUser)))
 	mux.HandleFunc("POST /api/admin/users/{id}/reject", WithAuth(database, log, WithRole("admin", log, adminHandler.HandleRejectUser)))
 
-	mux.HandleFunc("GET /api/manga", WithAuth(database, log, mangaHandler.HandleMangaList))
-	mux.HandleFunc("GET /api/folder", WithAuth(database, log, folderHandler.HandleFolderList))
 	mux.HandleFunc("POST /api/folder", WithAuth(database, log, folderHandler.HandleFolderCreate))
-	mux.HandleFunc("GET /api/folder/all", WithAuth(database, log, folderHandler.HandleFolderAll))
-	mux.HandleFunc("GET /api/folder/{id}", WithAuth(database, log, folderHandler.HandleFolderGet))
 	mux.HandleFunc("PUT /api/folder/{id}", WithAuth(database, log, folderHandler.HandleFolderUpdate))
 	mux.HandleFunc("DELETE /api/folder/{id}", WithAuth(database, log, folderHandler.HandleFolderDelete))
 
-	mux.HandleFunc("GET /api/preferences", WithAuth(database, log, preferencesHandler.HandlePreferencesList))
-	mux.HandleFunc("GET /api/preferences/{key}", WithAuth(database, log, preferencesHandler.HandlePreferenceGet))
-	mux.HandleFunc("PUT /api/preferences/{key}", WithAuth(database, log, preferencesHandler.HandlePreferenceUpsert))
-	mux.HandleFunc("DELETE /api/preferences/{key}", WithAuth(database, log, preferencesHandler.HandlePreferenceDelete))
-
 	mux.HandleFunc("PUT /api/manga/{id}/folder", WithAuth(database, log, mangaHandler.HandleMangaFolderUpdate))
 	mux.HandleFunc("DELETE /api/manga/{id}", WithAuth(database, log, mangaHandler.HandleMangaDelete))
-	mux.HandleFunc("GET /api/manga/{id}/resume", WithAuth(database, log, mangaHandler.HandleMangaResume))
-	mux.HandleFunc("GET /api/manga/{id}/page/{page}", WithAuth(database, log, mangaHandler.HandleMangaPage))
-	mux.HandleFunc("GET /api/manga/{id}/cover", WithAuth(database, log, mangaHandler.HandleMangaCover))
-	mux.HandleFunc("POST /api/manga/{id}/progress/{page}", WithAuth(database, log, mangaHandler.HandleMangaProgress))
-	mux.HandleFunc("GET /api/manga/{id}/info", WithAuth(database, log, mangaHandler.HandleMangaInfo))
 
 	mux.HandleFunc("GET /api/uploads", WithAuth(database, log, uploadHandler.HandleUploadsList))
 	mux.HandleFunc("POST /api/uploads/check", WithAuth(database, log, uploadHandler.HandleUploadNameCheck))
@@ -129,6 +124,49 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	}
 
 	return withRequestLogging(log, mux)
+}
+
+func SetupLANRoutes(database *db.DB, log *logger.Logger, library *lanlibrary.Library) http.Handler {
+	mux := http.NewServeMux()
+	auth := &handler.AuthHandler{DB: database, Log: log, LAN: true}
+	lan := &handler.LANHandler{DB: database, Log: log}
+	setupReadingRoutes(mux, database, log,
+		auth,
+		&handler.MangaHandler{DB: database, Log: log, OpenLANArchive: library.Open},
+		&handler.FolderHandler{DB: database, Log: log, LAN: true},
+		&handler.PreferencesHandler{DB: database, Log: log},
+	)
+	mux.HandleFunc("GET /api/lan/resume/{fingerprint}",
+		withSessionCookie(database, log, auth.CookieName(), lan.Resume))
+	mux.HandleFunc("/api/", http.NotFound)
+	if spa, err := ui.SPAHandler(); err == nil {
+		mux.Handle("/", spa)
+	}
+	return withRequestLogging(log, mux)
+}
+
+func setupReadingRoutes(mux *http.ServeMux, database *db.DB, log *logger.Logger, auth *handler.AuthHandler,
+	manga *handler.MangaHandler, folder *handler.FolderHandler, preferences *handler.PreferencesHandler) {
+	requireUser := func(next http.HandlerFunc) http.HandlerFunc {
+		return withSessionCookie(database, log, auth.CookieName(), next)
+	}
+	mux.HandleFunc("POST /api/auth/login", auth.HandleLogin)
+	mux.HandleFunc("POST /api/auth/logout", auth.HandleLogout)
+	mux.HandleFunc("GET /api/auth/me", auth.HandleMe)
+	mux.HandleFunc("PUT /api/auth/pfp", requireUser(auth.HandleUpdatePFP))
+	mux.HandleFunc("GET /api/manga", requireUser(manga.HandleMangaList))
+	mux.HandleFunc("GET /api/manga/{id}/resume", requireUser(manga.HandleMangaResume))
+	mux.HandleFunc("GET /api/manga/{id}/page/{page}", requireUser(manga.HandleMangaPage))
+	mux.HandleFunc("GET /api/manga/{id}/cover", requireUser(manga.HandleMangaCover))
+	mux.HandleFunc("POST /api/manga/{id}/progress/{page}", requireUser(manga.HandleMangaProgress))
+	mux.HandleFunc("GET /api/manga/{id}/info", requireUser(manga.HandleMangaInfo))
+	mux.HandleFunc("GET /api/folder", requireUser(folder.HandleFolderList))
+	mux.HandleFunc("GET /api/folder/all", requireUser(folder.HandleFolderAll))
+	mux.HandleFunc("GET /api/folder/{id}", requireUser(folder.HandleFolderGet))
+	mux.HandleFunc("GET /api/preferences", requireUser(preferences.HandlePreferencesList))
+	mux.HandleFunc("GET /api/preferences/{key}", requireUser(preferences.HandlePreferenceGet))
+	mux.HandleFunc("PUT /api/preferences/{key}", requireUser(preferences.HandlePreferenceUpsert))
+	mux.HandleFunc("DELETE /api/preferences/{key}", requireUser(preferences.HandlePreferenceDelete))
 }
 
 func withRequestLogging(log *logger.Logger, next http.Handler) http.Handler {

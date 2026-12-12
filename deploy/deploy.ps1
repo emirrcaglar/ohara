@@ -2,6 +2,8 @@
 param(
     [Parameter(Position = 0)]
     [string]$Server,
+    [string]$PublicOrigin,
+    [string]$CompanionName = 'ohara-lan.exe',
     [switch]$BuildOnly
 )
 
@@ -41,6 +43,12 @@ if (Test-Path -LiteralPath $configFile) {
     }
 }
 if (!$Server) { $Server = $settings.DEPLOY_SERVER }
+if ($PublicOrigin -and $PublicOrigin -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') {
+    throw 'PublicOrigin must be an HTTPS origin without a URL path.'
+}
+if ($CompanionName -notmatch '^[A-Za-z0-9_-]+\.exe$') {
+    throw 'CompanionName must be a Windows executable filename.'
+}
 if (!$BuildOnly -and $Server -notmatch '^[A-Za-z0-9_.-]+@(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\])$') {
     throw 'Specify a target as user@host: .\deploy\deploy.ps1 user@host, or set DEPLOY_SERVER in deploy.conf.'
 }
@@ -98,7 +106,6 @@ try {
     }
     Invoke-Checked $npm @('--prefix', 'src/frontend', 'run', 'build:embed')
 
-    Write-Host 'Building Linux amd64 backend...'
     New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
     $binaryPath = Join-Path $repoRoot "dist/$($settings.DEPLOY_BINARY_NAME)"
     $previousGoEnv = @{}
@@ -106,11 +113,25 @@ try {
         $previousGoEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
     try {
-        $env:GOOS = 'linux'
+        $env:GOOS = 'windows'
         $env:GOARCH = 'amd64'
         $env:CGO_ENABLED = '0'
+        Write-Host 'Building Windows LAN companion...'
+        $companion = Join-Path $repoRoot "dist/$CompanionName"
+        $companionFlags = '-H=windowsgui -X main.defaultMode=lan-setup'
+        if ($PublicOrigin) { $companionFlags += " -X main.lanSetupServer=$PublicOrigin" }
+        Invoke-Checked $go @('-C', 'src/backend', 'build', '-ldflags', $companionFlags, '-o', $companion, './cmd')
+        $downloads = Join-Path $repoRoot 'src/backend/ui/dist/downloads'
+        New-Item -ItemType Directory -Path $downloads -Force | Out-Null
+        $bundledCompanion = Join-Path $downloads 'ohara-lan.exe'
+        Copy-Item -LiteralPath $companion -Destination $bundledCompanion
+        $env:GOOS = 'linux'
+        Write-Host 'Building Linux amd64 backend...'
         Invoke-Checked $go @('-C', 'src/backend', 'build', '-o', $binaryPath, './cmd')
     } finally {
+        if (Get-Variable bundledCompanion -ErrorAction SilentlyContinue) {
+            Remove-Item -LiteralPath $bundledCompanion -ErrorAction SilentlyContinue
+        }
         foreach ($name in $previousGoEnv.Keys) {
             if ($null -eq $previousGoEnv[$name]) {
                 Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue

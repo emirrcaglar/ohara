@@ -24,11 +24,22 @@ func (db *DB) GetUserByUsername(username string) (*User, error) {
 }
 
 func (db *DB) UpdateUserPassword(userID int64, passwordHash string) error {
-	_, err := db.Exec(`
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`
 		UPDATE user SET password_hash = ?
 		WHERE id = ?
 	`, passwordHash, userID)
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM web_sessions WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) UpdateUserPFP(userID int64, pfp int) error {

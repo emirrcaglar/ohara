@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ohara/src/internal/db"
+	"ohara/src/internal/lansync"
 	"ohara/src/internal/logger"
 	"ohara/src/internal/media/manga"
 )
@@ -91,9 +92,12 @@ func (s *Scanner) indexManga(absPath string, folderID *int64) error {
 	defer archive.Close()
 
 	seriesTitle, metadata := manga.ParseFilename(absPath)
-	_, err = s.db.InsertMangaWithMetadata(absPath, archive.Title, archive.PageCount, folderID, seriesTitle, &metadata, manga.ParserVersion)
+	id, err := s.db.InsertMangaWithMetadata(absPath, archive.Title, archive.PageCount, folderID, seriesTitle, &metadata, manga.ParserVersion)
 	if err != nil {
 		return fmt.Errorf("indexer: failed to insert %s: %v", absPath, err)
+	}
+	if err := lansync.ReconcileUpload(s.db, id, absPath, archive.PageCount); err != nil && s.log != nil {
+		s.log.Warn("[scanner] LAN history reconciliation failed manga=%d err=%v", id, err)
 	}
 	return nil
 }
