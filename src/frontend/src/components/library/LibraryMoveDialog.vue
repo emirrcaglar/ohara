@@ -36,7 +36,7 @@ const emit = defineEmits<{
     ></button>
 
     <div
-      class="relative w-full max-w-2xl bg-surface-container-highest/80 p-3 shadow-[0_0_40px_rgba(14,14,14,0.4)] backdrop-blur"
+      class="relative w-full max-w-2xl border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-3 shadow-[0_20px_48px_rgba(0,0,0,0.55)] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="move-folder-title"
@@ -53,16 +53,16 @@ const emit = defineEmits<{
             </h3>
           </div>
           <button
-            class="bg-surface-container-high px-3 py-2 text-on-surface-variant transition-colors hover:bg-surface-container-lowest hover:text-on-surface"
+            class="btn-icon h-9 w-9"
             type="button"
             aria-label="Close folder move dialog"
             @click="emit('close')"
           >
-            <span class="material-symbols-outlined text-lg">close</span>
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">close</span>
           </button>
         </div>
 
-        <div class="mt-5 bg-surface-container-lowest p-4">
+        <div class="mt-5 border border-outline-variant/25 bg-surface-container-lowest p-4">
           <p class="text-[9px] font-black uppercase tracking-widest text-secondary">Object</p>
           <p
             class="mt-1 truncate text-lg font-black uppercase tracking-tight text-primary-container"
@@ -95,43 +95,53 @@ const emit = defineEmits<{
             class="grid gap-2 bg-surface-container-lowest p-2 md:grid-cols-[1fr_auto]"
           >
             <button
-              class="bg-surface-container-high p-4 text-left transition-colors hover:bg-primary-container hover:text-on-primary-container"
+              class="group sharp-focus flex items-center justify-between gap-4 border border-outline-variant/30 border-l-2 border-l-transparent bg-surface-container-high p-4 text-left transition-[background-color,border-color] duration-150 hover:border-outline-variant/65 hover:border-l-primary-container hover:bg-surface-container-highest disabled:opacity-40"
               type="button"
               :disabled="pending"
               @click="emit('selectDestination', option.id)"
             >
-              <p class="text-[9px] font-black uppercase tracking-widest text-secondary">
-                Destination
-              </p>
-              <p class="mt-1 text-base font-black uppercase tracking-tight">
-                {{ option.folder?.name ?? 'Library' }}
-              </p>
+              <div class="min-w-0 flex-1">
+                <p class="text-[9px] font-black uppercase tracking-widest text-secondary">
+                  Destination
+                </p>
+                <p
+                  class="mt-1 truncate text-base font-black uppercase tracking-tight text-on-surface transition-colors group-hover:text-primary"
+                >
+                  {{ option.folder?.name ?? 'Library' }}
+                </p>
 
-              <div
-                class="mt-3 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant"
-                :title="option.folder ? folderName(option.folder) : 'Library'"
-              >
-                <span class="bg-surface-container-low px-2 py-1 text-primary-container">
-                  Library
-                </span>
-                <template v-if="isBreadcrumbCollapsed(option.folder)">
-                  <span class="material-symbols-outlined text-[13px] text-primary-container">
-                    chevron_right
+                <div
+                  class="mt-3 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant"
+                  :title="option.folder ? folderName(option.folder) : 'Library'"
+                >
+                  <span class="bg-surface-container-low px-2 py-1 text-primary-container">
+                    Library
                   </span>
-                  <span class="bg-surface-container-low px-2 py-1">…</span>
-                </template>
-                <template v-for="part in visibleBreadcrumbParts(option.folder)" :key="part.id">
-                  <span class="material-symbols-outlined text-[13px] text-primary-container">
-                    chevron_right
-                  </span>
-                  <span class="bg-surface-container-low px-2 py-1">{{ part.name }}</span>
-                </template>
+                  <template v-if="isBreadcrumbCollapsed(option.folder)">
+                    <span class="material-symbols-outlined text-[13px] text-primary-container">
+                      chevron_right
+                    </span>
+                    <span class="bg-surface-container-low px-2 py-1">…</span>
+                  </template>
+                  <template v-for="part in visibleBreadcrumbParts(option.folder)" :key="part.id">
+                    <span class="material-symbols-outlined text-[13px] text-primary-container">
+                      chevron_right
+                    </span>
+                    <span class="bg-surface-container-low px-2 py-1">{{ part.name }}</span>
+                  </template>
+                </div>
               </div>
+              <span
+                class="material-symbols-outlined shrink-0 text-lg text-outline transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-primary-container"
+                aria-hidden="true"
+              >
+                arrow_forward
+              </span>
             </button>
 
             <button
               v-if="breadcrumbParts(option.folder).length > 2"
-              class="bg-surface-container-high px-3 py-3 text-[10px] font-black uppercase tracking-widest text-primary-container transition-colors hover:bg-surface-container-highest"
+              class="btn-secondary px-3 py-3 text-[10px] font-black uppercase tracking-widest text-primary-container"
               type="button"
               @click="emit('toggleBreadcrumb', option.folder)"
             >

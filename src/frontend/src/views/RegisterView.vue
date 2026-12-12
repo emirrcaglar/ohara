@@ -120,7 +120,7 @@ async function handleSubmit() {
             <button
               type="submit"
               :disabled="isLoading"
-              class="w-full bg-primary-container text-on-primary-container font-black py-4 uppercase tracking-tighter text-lg hover:bg-primary transition-all active:scale-[0.98] flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
+              class="btn-primary w-full gap-3 py-4 text-lg font-black uppercase tracking-tighter"
             >
               <template v-if="isLoading">
                 REGISTERING...

@@ -62,17 +62,18 @@ watch(
 </template>
 
 <style>
-/* Custom scrollbar for the dark theme */
+/* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 4px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--surface-dim);
+  background: var(--color-surface-dim);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-variant);
+  background: var(--color-outline-variant);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--primary-container);
+  background: var(--color-primary-container);
 }
 </style>

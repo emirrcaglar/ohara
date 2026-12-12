@@ -11,6 +11,7 @@ interface PendingUser {
 
 const pendingUsers = ref<PendingUser[]>([])
 const isLoading = ref(true)
+const actingUserId = ref<number | null>(null)
 
 async function fetchPendingUsers() {
   isLoading.value = true
@@ -26,6 +27,8 @@ async function fetchPendingUsers() {
 }
 
 async function approveUser(id: number) {
+  if (actingUserId.value !== null) return
+  actingUserId.value = id
   try {
     await fetchJson(`/api/admin/users/${id}/approve`, {
       method: 'POST',
@@ -34,10 +37,14 @@ async function approveUser(id: number) {
   } catch (error) {
     console.error('Failed to approve user:', error)
     alert('Failed to approve user')
+  } finally {
+    actingUserId.value = null
   }
 }
 
 async function rejectUser(id: number) {
+  if (actingUserId.value !== null) return
+  actingUserId.value = id
   try {
     await fetchJson(`/api/admin/users/${id}/reject`, {
       method: 'POST',
@@ -46,6 +53,8 @@ async function rejectUser(id: number) {
   } catch (error) {
     console.error('Failed to reject user:', error)
     alert('Failed to reject user')
+  } finally {
+    actingUserId.value = null
   }
 }
 
@@ -120,13 +129,17 @@ onMounted(() => {
               <td class="p-4 text-right">
                 <div class="flex justify-end gap-2">
                   <button
-                    class="bg-primary-container text-on-primary-container px-3 py-1 text-[10px] font-black uppercase hover:bg-primary transition-colors"
+                    type="button"
+                    class="btn-primary px-3 py-1.5 text-[10px] font-black uppercase tracking-wider"
+                    :disabled="actingUserId !== null"
                     @click="approveUser(user.id)"
                   >
                     APPROVE
                   </button>
                   <button
-                    class="border border-error text-error px-3 py-1 text-[10px] font-black uppercase hover:bg-error hover:text-on-error transition-colors"
+                    type="button"
+                    class="btn-danger-outline px-3 py-1.5 text-[10px] font-black uppercase tracking-wider"
+                    :disabled="actingUserId !== null"
                     @click="rejectUser(user.id)"
                   >
                     REJECT

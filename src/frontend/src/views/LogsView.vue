@@ -137,34 +137,40 @@ onUnmounted(() => {
       </div>
 
       <!-- Right: action buttons -->
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <!-- Clear Logs -->
         <button
           type="button"
-          class="flex items-center gap-2 px-4 py-1.5 bg-surface-container-highest text-on-surface text-[10px] font-bold uppercase tracking-tighter hover:bg-surface-bright transition-colors active:scale-95"
+          class="btn-secondary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
+          :disabled="entryCount === 0"
           @click="clearLogs"
         >
-          <span class="material-symbols-outlined text-base leading-none">delete_sweep</span>
+          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true"
+            >delete_sweep</span
+          >
           Clear Logs
         </button>
 
         <!-- Export CSV -->
         <button
           type="button"
-          class="flex items-center gap-2 px-4 py-1.5 bg-surface-container-highest text-on-surface text-[10px] font-bold uppercase tracking-tighter hover:bg-surface-bright transition-colors active:scale-95"
+          class="btn-secondary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
+          :disabled="entryCount === 0"
           @click="exportCsv"
         >
-          <span class="material-symbols-outlined text-base leading-none">download</span>
+          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true"
+            >download</span
+          >
           Export CSV
         </button>
 
         <!-- Pause / Resume Feed -->
         <button
           type="button"
-          class="flex items-center gap-2 px-4 py-1.5 bg-primary-container text-on-primary-container text-[10px] font-bold uppercase tracking-tighter hover:bg-primary transition-colors active:scale-95"
+          class="btn-primary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
           @click="toggleStream"
         >
-          <span class="material-symbols-outlined text-base leading-none">
+          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true">
             {{ isStreaming ? 'pause' : 'play_arrow' }}
           </span>
           {{ isStreaming ? 'Pause Feed' : 'Resume Feed' }}

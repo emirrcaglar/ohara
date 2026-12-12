@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowUpRight, Copy, FolderOpen, LoaderCircle, Play, Square } from 'lucide-vue-next'
+import { ArrowUpRight, Check, Copy, FolderOpen, LoaderCircle, Play, Square } from 'lucide-vue-next'
 import { createLANToken, lanBridge, lanBridgeHeaders } from '../api/lan'
 
 interface SetupDetails {
@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
       <button
         v-if="details?.starting"
         type="button"
-        class="bg-surface-container-high px-4 py-2 text-sm hover:bg-surface-container-highest"
+        class="btn-secondary px-4 py-2 text-xs font-bold uppercase tracking-wider"
         :disabled="busy"
         @click="updateSharing(false)"
       >
@@ -191,17 +191,17 @@ onBeforeUnmount(() => {
         Setup runs on the Windows PC that has the manga. If this is your first time, download and
         run Ohara once, then try opening it again.
       </p>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap gap-2.5">
         <button
           type="button"
-          class="bg-primary-container px-4 py-2 text-sm font-bold text-on-primary-container"
+          class="btn-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
           @click="launchAgain"
         >
           Open Ohara again
         </button>
         <a
           href="/downloads/ohara-lan.exe"
-          class="bg-surface-container-high px-4 py-2 text-sm hover:bg-surface-container-highest"
+          class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
         >
           Download for Windows
         </a>
@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
           :href="localLibraryURL"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center gap-2 bg-primary-container px-4 py-3 text-sm font-bold text-on-primary-container hover:bg-primary"
+          class="btn-primary px-4 py-3 text-xs font-bold uppercase tracking-wider"
         >
           Read on this PC <ArrowUpRight class="h-4 w-4" aria-hidden="true" />
         </a>
@@ -235,8 +235,12 @@ onBeforeUnmount(() => {
           />
         </label>
       </div>
-      <details class="bg-surface-container p-3 text-sm">
-        <summary class="cursor-pointer font-semibold">Read on another device</summary>
+      <details class="border border-outline-variant/30 bg-surface-container p-3 text-sm">
+        <summary
+          class="cursor-pointer text-xs font-bold uppercase tracking-wider text-on-surface transition-colors hover:text-primary"
+        >
+          Read on another device
+        </summary>
         <p class="my-2 text-on-surface-variant">
           On the same Wi-Fi or wired network, open this address and use the same reader login.
         </p>
@@ -251,10 +255,12 @@ onBeforeUnmount(() => {
           />
           <button
             type="button"
-            class="flex items-center gap-2 bg-surface-container-high px-3 text-xs font-bold hover:bg-surface-container-highest"
+            class="btn-secondary px-3.5 text-xs font-bold uppercase tracking-wider"
+            :class="copied ? 'border-primary-container text-primary-container' : ''"
             @click="copyAddress"
           >
-            <Copy class="h-4 w-4" aria-hidden="true" />
+            <Check v-if="copied" class="h-4 w-4" aria-hidden="true" />
+            <Copy v-else class="h-4 w-4" aria-hidden="true" />
             {{ copied ? 'Copied' : 'Copy' }}
           </button>
         </div>
@@ -268,11 +274,11 @@ onBeforeUnmount(() => {
       </p>
       <button
         type="button"
-        class="flex items-center gap-2 bg-surface-container-high px-4 py-2 text-sm hover:bg-surface-container-highest"
+        class="btn-danger-outline px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
         :disabled="busy"
         @click="updateSharing(false)"
       >
-        <Square class="h-4 w-4" aria-hidden="true" /> Stop sharing
+        <Square class="h-3.5 w-3.5" aria-hidden="true" /> Stop sharing
       </button>
     </div>
     <form v-else-if="details" class="space-y-4" @submit.prevent="updateSharing(true)">
@@ -296,7 +302,7 @@ onBeforeUnmount(() => {
           <button
             v-if="details.windows"
             type="button"
-            class="flex min-h-11 items-center gap-2 bg-surface-container-high px-3 text-sm hover:bg-surface-container-highest"
+            class="btn-secondary min-h-11 px-3.5 text-xs font-bold uppercase tracking-wider"
             :disabled="picking || busy"
             @click="chooseFolder"
           >
@@ -358,7 +364,7 @@ onBeforeUnmount(() => {
       </section>
       <button
         type="submit"
-        class="flex items-center gap-2 bg-primary-container px-4 py-3 text-sm font-bold text-on-primary-container hover:bg-primary disabled:opacity-50"
+        class="btn-primary px-5 py-3 text-xs font-bold uppercase tracking-wider"
         :disabled="busy || picking || creatingToken"
       >
         <Play class="h-4 w-4" aria-hidden="true" /> Start sharing

@@ -107,9 +107,13 @@ onMounted(loadHistory)
         </div>
         <RouterLink
           to="/library"
-          class="home-link flex items-center gap-3 bg-surface-container-high px-5 py-3 text-xs font-bold uppercase tracking-wider hover:bg-surface-container-highest"
+          class="btn-secondary group px-5 py-3 text-xs font-bold uppercase tracking-wider"
         >
-          Browse library <ArrowRight class="h-4 w-4" aria-hidden="true" />
+          Browse library
+          <ArrowRight
+            class="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+            aria-hidden="true"
+          />
         </RouterLink>
       </header>
 
@@ -128,7 +132,7 @@ onMounted(loadHistory)
         </p>
         <button
           type="button"
-          class="home-link mt-6 inline-flex items-center gap-2 bg-primary-container px-5 py-3 text-sm font-bold text-on-primary-container hover:bg-primary"
+          class="btn-primary mt-6 px-5 py-3 text-xs font-bold uppercase tracking-wider"
           @click="loadHistory"
         >
           <RefreshCw class="h-4 w-4" aria-hidden="true" /> Try again
@@ -144,9 +148,13 @@ onMounted(loadHistory)
         </p>
         <RouterLink
           to="/library"
-          class="home-link mt-8 inline-flex items-center gap-3 bg-primary-container px-6 py-4 text-sm font-bold uppercase text-on-primary-container hover:bg-primary"
+          class="btn-primary group mt-8 px-6 py-4 text-sm font-bold uppercase tracking-wider"
         >
-          Open library <ArrowRight class="h-4 w-4" aria-hidden="true" />
+          Open library
+          <ArrowRight
+            class="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+            aria-hidden="true"
+          />
         </RouterLink>
       </div>
 
@@ -154,7 +162,7 @@ onMounted(loadHistory)
         <component
           :is="latest.lanFingerprint ? 'article' : RouterLink"
           v-bind="latest.lanFingerprint ? {} : { to: readerLink(latest) }"
-          class="home-link group mb-12 grid bg-surface-container-low hover:bg-surface-container-high sm:grid-cols-[minmax(0,1fr)_2fr] lg:grid-cols-[minmax(0,1fr)_3fr]"
+          class="home-link group mb-12 grid border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color] duration-150 hover:border-outline-variant/60 hover:bg-surface-container-high sm:grid-cols-[minmax(0,1fr)_2fr] lg:grid-cols-[minmax(0,1fr)_3fr]"
         >
           <div
             class="relative flex aspect-3/4 max-h-80 items-center justify-center overflow-hidden bg-surface-container-lowest sm:max-h-none"
@@ -211,8 +219,11 @@ onMounted(loadHistory)
               </div>
               <span
                 v-if="!latest.lanFingerprint"
-                class="inline-flex items-center gap-4 bg-primary-container px-6 py-4 text-sm font-bold uppercase text-on-primary-container group-hover:bg-primary"
-                >Resume reading <ArrowRight class="h-4 w-4" aria-hidden="true"
+                class="inline-flex items-center gap-3 border border-primary-container bg-primary-container px-6 py-3.5 text-xs font-bold uppercase tracking-wider text-on-primary-container transition-colors duration-150 group-hover:border-primary group-hover:bg-primary group-hover:text-on-primary"
+                >Resume reading
+                <ArrowRight
+                  class="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
               /></span>
               <LANReadButton v-else :fingerprint="latest.lanFingerprint" featured />
             </div>
@@ -234,7 +245,7 @@ onMounted(loadHistory)
               :key="chapter.lanFingerprint ?? chapter.id"
               :is="chapter.lanFingerprint ? 'article' : RouterLink"
               v-bind="chapter.lanFingerprint ? {} : { to: readerLink(chapter) }"
-              class="home-link group flex min-w-0 flex-col bg-surface-container-low hover:bg-surface-container-high"
+              class="home-link group flex min-w-0 flex-col border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color] duration-150 hover:border-outline-variant/60 hover:bg-surface-container-high"
             >
               <div
                 class="relative flex aspect-3/4 items-center justify-center overflow-hidden bg-surface-container-lowest"
@@ -282,7 +293,7 @@ onMounted(loadHistory)
                     <span>Page {{ pageNumber(chapter) }} / {{ chapter.pageCount }}</span
                     ><ArrowRight
                       v-if="!chapter.lanFingerprint"
-                      class="h-4 w-4 shrink-0 text-primary"
+                      class="h-4 w-4 shrink-0 text-primary transition-transform duration-150 group-hover:translate-x-0.5"
                       aria-hidden="true"
                     />
                   </div>

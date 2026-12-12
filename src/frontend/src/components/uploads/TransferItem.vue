@@ -39,10 +39,10 @@ defineEmits<{
         </p>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex shrink-0 items-center gap-1">
         <button
           v-if="!needsFile && canResume"
-          class="shrink-0 text-[10px] font-bold text-primary hover:underline"
+          class="btn-secondary h-7 px-2.5 text-[10px] font-bold uppercase tracking-wider text-primary"
           type="button"
           @click="$emit('resume')"
         >
@@ -50,41 +50,47 @@ defineEmits<{
         </button>
         <button
           v-else-if="!needsFile && (status === 'active' || status === 'queued')"
-          class="material-symbols-outlined text-[16px] text-on-surface-variant hover:text-primary"
+          class="btn-icon h-7 w-7"
           type="button"
           aria-label="Pause upload"
+          title="Pause"
           @click="$emit('pause')"
         >
-          pause
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">pause</span>
         </button>
         <button
           v-if="status !== 'exists'"
-          class="h-8 w-8 text-xl leading-none font-black text-on-surface-variant hover:text-primary disabled:opacity-20 disabled:hover:text-on-surface-variant"
+          class="btn-icon h-7 w-7"
           type="button"
           aria-label="Move transfer up"
+          title="Move up"
           :disabled="!canMoveUp"
           @click="$emit('moveUp')"
         >
-          ↑
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_upward</span>
         </button>
         <button
           v-if="status !== 'exists'"
-          class="h-8 w-8 text-xl leading-none font-black text-on-surface-variant hover:text-primary disabled:opacity-20 disabled:hover:text-on-surface-variant"
+          class="btn-icon h-7 w-7"
           type="button"
           aria-label="Move transfer down"
+          title="Move down"
           :disabled="!canMoveDown"
           @click="$emit('moveDown')"
         >
-          ↓
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true"
+            >arrow_downward</span
+          >
         </button>
         <button
           v-if="status !== 'complete'"
-          class="material-symbols-outlined text-[16px] text-on-surface-variant hover:text-error"
+          class="btn-icon h-7 w-7 hover:border-error/60 hover:text-error"
           type="button"
           aria-label="Cancel transfer"
+          title="Cancel"
           @click="$emit('cancel')"
         >
-          close
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">close</span>
         </button>
       </div>
     </div>

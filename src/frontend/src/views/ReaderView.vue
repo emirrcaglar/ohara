@@ -229,10 +229,10 @@ function handlePagedWheel(event: WheelEvent) {
       </div>
 
       <div
-        class="fixed bottom-4 right-4 z-50 rounded bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-white"
+        class="fixed bottom-4 right-4 z-50 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
         :style="{ marginBottom: 'env(safe-area-inset-bottom)' }"
       >
-        {{ currentPage + 1 }} / {{ totalPages }}
+        {{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}
       </div>
     </div>
 
@@ -286,10 +286,10 @@ function handlePagedWheel(event: WheelEvent) {
       </div>
 
       <div
-        class="fixed bottom-4 right-4 z-50 rounded bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-white"
+        class="fixed bottom-4 right-4 z-50 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
         :style="{ marginBottom: 'env(safe-area-inset-bottom)' }"
       >
-        {{ currentPage + 1 }} / {{ totalPages }}
+        {{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}
       </div>
     </div>
 
@@ -299,12 +299,14 @@ function handlePagedWheel(event: WheelEvent) {
       class="pointer-events-none fixed inset-x-0 z-50 flex justify-center p-4 md:absolute"
       :class="edge === 'top' ? 'top-0' : 'bottom-0'"
     >
-      <div class="rounded-md bg-black/85 px-4 py-2 text-sm text-white shadow-lg">
+      <div
+        class="border border-outline-variant/50 bg-surface-container-lowest/95 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-on-surface shadow-[0_12px_28px_rgba(0,0,0,0.5)] backdrop-blur-md"
+      >
         <span class="motion-safe:animate-pulse"
           >Keep scrolling {{ edge === 'top' ? 'up' : 'down' }} for the {{ direction }} chapter</span
         >
         <div
-          class="mt-1.5 h-0.5 origin-left bg-primary motion-safe:transition-transform"
+          class="mt-2 h-0.5 origin-left bg-primary-container motion-safe:transition-transform"
           :style="{ transform: `scaleX(${progress})` }"
         />
       </div>
@@ -349,7 +351,7 @@ function handlePagedWheel(event: WheelEvent) {
         :aria-label="direction === 'next' ? 'Next chapter' : 'Previous chapter'"
         :title="direction === 'next' ? 'Next chapter' : 'Previous chapter'"
         :disabled="changingChapter"
-        class="group inline-flex md:row-start-1 h-11 items-center justify-center gap-0.5 rounded-lg border border-primary/30 bg-surface-container-lowest px-2.5 text-primary shadow-md transition-colors hover:border-primary hover:bg-primary-container hover:text-on-primary-container focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50"
+        class="group sharp-focus inline-flex h-11 items-center justify-center gap-1 border border-outline-variant/55 bg-surface-container-lowest/90 px-2.5 text-primary shadow-[0_10px_24px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[background-color,border-color,color,transform] duration-150 hover:border-primary-container hover:bg-primary-container hover:text-on-primary-container active:translate-y-px disabled:opacity-40 md:row-start-1"
         :class="
           (direction === 'previous') !== rightToLeftSwipeForManga
             ? 'flex-row-reverse md:col-start-1'
@@ -357,7 +359,7 @@ function handlePagedWheel(event: WheelEvent) {
         "
         @click="openChapter(direction)"
       >
-        <BookOpen aria-hidden="true" :size="21" :stroke-width="1.7" />
+        <BookOpen aria-hidden="true" :size="19" :stroke-width="1.8" />
         <ChevronRight
           aria-hidden="true"
           :size="14"
@@ -371,43 +373,47 @@ function handlePagedWheel(event: WheelEvent) {
         />
       </button>
       <div
-        class="hidden items-center gap-1 bg-surface-container-lowest border-2 border-primary-container p-0.5 shadow-[0_0_40px_rgba(0,0,0,0.8)] md:row-start-1 md:col-start-2 md:flex"
+        class="hidden items-center gap-1 border border-outline-variant/55 bg-surface-container-lowest/90 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-md md:col-start-2 md:row-start-1 md:flex"
       >
         <button
-          class="flex min-h-9 items-center bg-primary-container px-2 py-1.5 text-[9px] font-black uppercase tracking-[0.12em] text-on-primary-container transition-all hover:bg-primary disabled:opacity-30 disabled:cursor-not-allowed sm:min-h-10 sm:px-3 sm:text-[10px] md:px-4 md:text-xs md:tracking-[0.16em]"
+          type="button"
+          class="group sharp-focus flex min-h-9 items-center gap-0.5 border border-transparent bg-surface-container-low px-2.5 py-1.5 text-[10px] font-black uppercase tracking-[0.14em] text-on-surface transition-[background-color,border-color,color,transform] duration-150 enabled:hover:border-primary-container enabled:hover:bg-primary-container enabled:hover:text-on-primary-container enabled:active:translate-y-px disabled:opacity-30 sm:px-3 md:px-3.5 md:text-[11px]"
           :disabled="!hasVisualLeft"
           @click="goVisualLeft(snapAfterPageChange)"
         >
-          <span class="material-symbols-outlined mr-0.5 text-[13px] sm:mr-1 sm:text-sm"
+          <span
+            class="material-symbols-outlined text-sm transition-transform duration-150 group-enabled:group-hover:-translate-x-0.5"
+            aria-hidden="true"
             >chevron_left</span
           >
           {{ visualLeftLabel }}
         </button>
 
         <div
-          class="flex min-h-9 items-center gap-1.5 bg-surface px-2 py-1.5 font-mono sm:min-h-10 sm:gap-2 sm:px-3 md:gap-3 md:px-4"
+          class="flex min-h-9 items-center gap-1.5 bg-surface px-2.5 py-1.5 font-mono tabular-nums sm:gap-2 sm:px-3 md:gap-2.5 md:px-3.5"
         >
           <span
             class="text-[8px] font-bold uppercase tracking-widest text-outline sm:text-[9px] md:text-[10px]"
           >
             PAGE
           </span>
-          <span class="text-[11px] font-bold tracking-tighter text-primary sm:text-xs">
+          <span class="text-xs font-bold tracking-tighter text-primary">
             {{ currentPage + 1 }}
           </span>
           <span class="text-outline-variant">/</span>
-          <span class="text-[11px] font-bold tracking-tighter text-on-surface sm:text-xs">{{
-            totalPages
-          }}</span>
+          <span class="text-xs font-bold tracking-tighter text-on-surface">{{ totalPages }}</span>
         </div>
 
         <button
-          class="flex min-h-9 items-center bg-primary-container px-2 py-1.5 text-[9px] font-black uppercase tracking-[0.12em] text-on-primary-container transition-all hover:bg-primary disabled:opacity-30 disabled:cursor-not-allowed sm:min-h-10 sm:px-3 sm:text-[10px] md:px-4 md:text-xs md:tracking-[0.16em]"
+          type="button"
+          class="group sharp-focus flex min-h-9 items-center gap-0.5 border border-transparent bg-surface-container-low px-2.5 py-1.5 text-[10px] font-black uppercase tracking-[0.14em] text-on-surface transition-[background-color,border-color,color,transform] duration-150 enabled:hover:border-primary-container enabled:hover:bg-primary-container enabled:hover:text-on-primary-container enabled:active:translate-y-px disabled:opacity-30 sm:px-3 md:px-3.5 md:text-[11px]"
           :disabled="!hasVisualRight"
           @click="goVisualRight(snapAfterPageChange)"
         >
           {{ visualRightLabel }}
-          <span class="material-symbols-outlined ml-0.5 text-[13px] sm:ml-1 sm:text-sm"
+          <span
+            class="material-symbols-outlined text-sm transition-transform duration-150 group-enabled:group-hover:translate-x-0.5"
+            aria-hidden="true"
             >chevron_right</span
           >
         </button>

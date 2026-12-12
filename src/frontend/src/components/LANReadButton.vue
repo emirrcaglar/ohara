@@ -38,17 +38,20 @@ async function openChapter() {
 <template>
   <button
     type="button"
-    class="sharp-focus inline-flex items-center gap-2 text-sm font-bold disabled:opacity-60"
+    class="group inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider disabled:opacity-50"
     :class="
       featured
-        ? 'bg-primary-container px-6 py-4 uppercase text-on-primary-container hover:bg-primary'
-        : 'text-primary hover:underline'
+        ? 'btn-primary px-6 py-3.5'
+        : 'sharp-focus text-primary transition-colors hover:text-primary-container'
     "
     :disabled="opening"
     @click="openChapter"
   >
     {{ opening ? 'Opening…' : 'Read from PC' }}
-    <ArrowRight class="h-4 w-4 shrink-0" aria-hidden="true" />
+    <ArrowRight
+      class="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+      aria-hidden="true"
+    />
   </button>
   <p v-if="message" role="status" class="mt-2 text-xs text-on-surface-variant">
     {{ message }}

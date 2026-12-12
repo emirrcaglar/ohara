@@ -24,12 +24,13 @@ defineEmits<{ createFolder: [] }>()
     <button
       v-if="!readOnly"
       type="button"
-      class="flex min-h-10 shrink-0 items-center gap-2 bg-surface-container-high px-3 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-highest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      class="btn-secondary min-h-10 shrink-0 px-3.5 text-[11px] font-bold uppercase tracking-[0.12em]"
       @click="$emit('createFolder')"
     >
       <span class="material-symbols-outlined text-lg text-primary" aria-hidden="true"
         >create_new_folder</span
-      >New folder
+      >
+      <span>New folder</span>
     </button>
   </header>
 </template>

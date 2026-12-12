@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { Plus, Upload, X } from 'lucide-vue-next'
 import { uploadAccept } from '../utils/uploadFiles'
 import VaultHeader from '../components/VaultHeader.vue'
 import FolderCard from '../components/FolderCard.vue'
@@ -79,6 +81,22 @@ const {
   rejectUploadQueue,
   processAll,
 } = useLibraryView()
+
+const hasFloatingDialog = computed(
+  () =>
+    showActionDialog.value ||
+    showUploadDialog.value ||
+    showFolderDialog.value ||
+    showRenameFolderDialog.value ||
+    showDeleteFolderDialog.value,
+)
+
+const activeTransferCount = computed(
+  () =>
+    uploadStore.visibleTransfers.filter(
+      (transfer) => transfer.status === 'active' || transfer.status === 'queued',
+    ).length,
+)
 </script>
 
 <template>
@@ -88,21 +106,29 @@ const {
         <nav
           v-if="folderStore.path.length"
           aria-label="Folder breadcrumb"
-          class="mb-4 flex items-center gap-2 overflow-x-auto whitespace-nowrap pb-2"
+          class="mb-4 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-2"
         >
           <button
-            class="px-2 py-1 text-xs font-bold uppercase tracking-widest text-on-surface-variant transition-colors hover:text-primary"
+            class="btn-ghost px-2.5 py-1 text-[11px] font-bold uppercase tracking-widest"
             type="button"
             @click="openRoot"
           >
             Library
           </button>
           <template v-for="folder in folderStore.path" :key="folder.id">
-            <span class="material-symbols-outlined text-[14px] text-primary-container">
+            <span
+              class="material-symbols-outlined text-[14px] text-primary-container"
+              aria-hidden="true"
+            >
               chevron_right
             </span>
             <button
-              class="bg-surface-container-low px-2 py-1 text-xs font-bold uppercase tracking-widest text-primary-container transition-colors hover:bg-surface-container-high"
+              class="px-2.5 py-1 text-[11px] font-bold uppercase tracking-widest"
+              :class="
+                folder.id === currentFolder?.id
+                  ? 'border border-primary-container/50 bg-surface-container-low text-primary-container transition-colors hover:bg-surface-container-high'
+                  : 'btn-ghost'
+              "
               type="button"
               :aria-current="folder.id === currentFolder?.id ? 'page' : undefined"
               @click="openFolder(folder)"
@@ -121,8 +147,8 @@ const {
         />
 
         <div class="mb-6 grid">
-          <label
-            class="flex items-center gap-2 bg-surface-container-low px-3 focus-within:shadow-[inset_0_-2px_0_var(--color-primary-container)]"
+          <div
+            class="flex items-center gap-2 border border-outline-variant/30 bg-surface-container-low px-3 transition-[border-color,box-shadow] duration-150 focus-within:border-primary-container/70 focus-within:shadow-[inset_0_-2px_0_var(--color-primary-container)]"
           >
             <span class="material-symbols-outlined text-lg text-primary" aria-hidden="true"
               >search</span
@@ -134,7 +160,16 @@ const {
               placeholder="Search this folder…"
               class="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-on-surface outline-none placeholder:text-on-surface-variant"
             />
-          </label>
+            <button
+              v-if="searchQuery"
+              type="button"
+              class="btn-ghost h-7 w-7 p-0 text-on-surface-variant"
+              aria-label="Clear search"
+              @click="clearFilters"
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <p
@@ -227,7 +262,7 @@ const {
               </p>
               <button
                 type="button"
-                class="mt-6 bg-primary-container px-4 py-3 text-xs font-bold uppercase text-on-primary-container hover:bg-primary"
+                class="btn-primary mt-6 px-4 py-3 text-xs font-bold uppercase tracking-wider"
                 @click="clearFilters"
               >
                 Clear filters
@@ -246,9 +281,10 @@ const {
               </p>
               <button
                 type="button"
-                class="mt-6 bg-primary-container px-4 py-3 text-xs font-bold uppercase text-on-primary-container hover:bg-primary"
+                class="btn-primary mt-6 px-4 py-3 text-xs font-bold uppercase tracking-wider"
                 @click="openFilePicker"
               >
+                <Upload class="h-4 w-4" aria-hidden="true" />
                 Upload files
               </button>
             </template>
@@ -266,13 +302,7 @@ const {
       />
 
       <button
-        v-if="
-          showActionDialog ||
-          showUploadDialog ||
-          showFolderDialog ||
-          showRenameFolderDialog ||
-          showDeleteFolderDialog
-        "
+        v-if="hasFloatingDialog"
         class="fixed inset-0 z-30 cursor-default bg-transparent"
         type="button"
         aria-label="Close floating actions"
@@ -281,247 +311,274 @@ const {
 
       <div
         v-if="!localLibrary"
-        class="fixed right-6 z-40 flex flex-col gap-3 bottom-[calc(1.5rem+env(safe-area-inset-bottom))]"
+        class="fixed right-6 z-40 flex flex-col gap-2.5 bottom-[calc(1.5rem+env(safe-area-inset-bottom))]"
       >
         <button
-          class="relative flex h-14 w-14 items-center justify-center overflow-hidden bg-surface-container-high transition-colors hover:bg-surface-container-highest"
+          class="btn-secondary relative h-12 w-12 p-0 shadow-[0_10px_24px_rgba(0,0,0,0.35)]"
           type="button"
           aria-label="Open active transfers panel"
+          title="Active transfers"
           @click="openTransfersPanel"
         >
-          <i class="pi pi-upload text-s text-on-surface" aria-hidden="true"></i>
+          <Upload class="h-4 w-4" aria-hidden="true" />
+          <span
+            v-if="activeTransferCount > 0"
+            class="absolute -right-1 -top-1 flex min-h-4.5 min-w-4.5 items-center justify-center bg-secondary-container px-1 font-mono text-[9px] font-black leading-none text-on-secondary-container"
+          >
+            {{ activeTransferCount }}
+          </span>
         </button>
 
         <div class="relative">
-          <div
-            v-if="showUploadDialog"
-            class="absolute bottom-48 right-0 w-64 bg-surface-container-highest/80 p-2 shadow-[0_0_28px_rgba(14,14,14,0.4)] backdrop-blur"
-          >
-            <div v-if="uploadStore.draftItems.length" class="mt-2 bg-surface-container-low p-2">
-              <div class="mb-2 flex items-center justify-between">
-                <span class="text-[8px] font-black uppercase tracking-widest text-secondary">
-                  In_Queue
-                </span>
-                <span class="font-mono text-[8px] font-bold text-primary-container">
-                  {{ String(uploadStore.draftItems.length).padStart(2, '0') }}
-                </span>
+          <Transition name="fab-pop">
+            <div
+              v-if="showUploadDialog"
+              class="absolute bottom-15 right-0 w-72 border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+            >
+              <div v-if="uploadStore.draftItems.length" class="bg-surface-container-low p-2.5">
+                <div class="mb-2 flex items-center justify-between">
+                  <span class="text-[9px] font-black uppercase tracking-widest text-secondary">
+                    In_Queue
+                  </span>
+                  <span class="font-mono text-[10px] font-bold text-primary-container">
+                    {{ String(uploadStore.draftItems.length).padStart(2, '0') }}
+                  </span>
+                </div>
+
+                <ul class="max-h-40 space-y-1.5 overflow-y-auto">
+                  <li
+                    v-for="item in uploadStore.draftItems"
+                    :key="item.id"
+                    class="flex items-center justify-between gap-2 text-xs text-on-surface"
+                    :title="item.name"
+                  >
+                    <span class="truncate">{{ item.name }}</span>
+                    <span
+                      v-if="item.status === 'exists'"
+                      class="shrink-0 text-[10px] text-on-surface-variant"
+                      >Already exists</span
+                    >
+                  </li>
+                </ul>
               </div>
 
-              <ul class="max-h-40 space-y-2 overflow-y-auto">
-                <li
-                  v-for="item in uploadStore.draftItems"
-                  :key="item.id"
-                  class="flex items-center justify-between gap-2 text-xs text-on-surface"
-                  :title="item.name"
-                >
-                  <span class="truncate">{{ item.name }}</span>
-                  <span
-                    v-if="item.status === 'exists'"
-                    class="shrink-0 text-[10px] text-on-surface-variant"
-                    >Already exists</span
-                  >
-                </li>
-              </ul>
-            </div>
-
-            <p
-              v-if="uploadStore.rejectedItems.length > 0"
-              class="mt-2 text-[9px] font-bold uppercase tracking-widest text-error"
-            >
-              Rejected: {{ uploadStore.rejectedItems.join(', ') }}
-            </p>
-
-            <div v-if="uploadStore.draftItems.length" class="mt-2 grid grid-cols-2 gap-2">
-              <button
-                class="bg-surface-container-high px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-surface transition-colors hover:bg-surface-container-low"
-                type="button"
-                @click="rejectUploadQueue"
-              >
-                Reject
-              </button>
-              <button
-                class="bg-primary-container px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-primary-container transition-colors hover:bg-primary"
-                type="button"
-                @click="processAll"
-              >
-                Confirm
-              </button>
-            </div>
-          </div>
-
-          <form
-            v-if="showFolderDialog"
-            class="absolute bottom-48 right-0 w-64 bg-surface-container-highest/80 p-2 shadow-[0_0_28px_rgba(14,14,14,0.4)] backdrop-blur"
-            @submit.prevent="createFolderFromDialog"
-            :aria-busy="actionPending"
-          >
-            <p
-              v-if="actionError"
-              role="alert"
-              class="mb-3 bg-error-container p-3 text-sm text-on-error-container"
-            >
-              {{ actionError }}
-            </p>
-            <label
-              for="new-folder-name"
-              class="block text-[10px] font-black uppercase tracking-widest text-secondary"
-            >
-              New folder
-            </label>
-            <input
-              id="new-folder-name"
-              ref="newFolderInputRef"
-              v-model="newFolderName"
-              class="mt-2 w-full bg-surface-container-high px-3 py-3 text-sm font-bold uppercase tracking-tight text-on-surface outline-none focus:border-b-2 focus:border-primary-container"
-              type="text"
-              autocomplete="off"
-              placeholder="FOLDER_NAME"
-            />
-            <div class="mt-2 grid grid-cols-2 gap-2">
-              <button
-                class="bg-surface-container-high px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-surface transition-colors hover:bg-surface-container-low"
-                type="button"
-                @click="closeFolderDialog"
-              >
-                Reject
-              </button>
-              <button
-                class="bg-primary-container px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-primary-container transition-colors hover:bg-primary disabled:opacity-50"
-                type="submit"
-                :disabled="actionPending || !newFolderName.trim()"
-              >
-                Confirm
-              </button>
-            </div>
-          </form>
-
-          <form
-            v-if="showRenameFolderDialog"
-            class="absolute bottom-48 right-0 w-64 bg-surface-container-highest/80 p-2 shadow-[0_0_28px_rgba(14,14,14,0.4)] backdrop-blur"
-            @submit.prevent="renameFolderFromDialog"
-            :aria-busy="actionPending"
-          >
-            <p
-              v-if="actionError"
-              role="alert"
-              class="mb-3 bg-error-container p-3 text-sm text-on-error-container"
-            >
-              {{ actionError }}
-            </p>
-            <label
-              for="rename-folder-name"
-              class="block text-[10px] font-black uppercase tracking-widest text-secondary"
-            >
-              Rename folder
-            </label>
-            <p
-              class="mt-1 truncate text-[9px] font-bold uppercase tracking-widest text-on-surface-variant"
-            >
-              {{ renamingFolder?.name }}
-            </p>
-            <input
-              id="rename-folder-name"
-              ref="renameFolderInputRef"
-              v-model="renameFolderName"
-              class="mt-2 w-full bg-surface-container-high px-3 py-3 text-sm font-bold uppercase tracking-tight text-on-surface outline-none focus:border-b-2 focus:border-primary-container"
-              type="text"
-              autocomplete="off"
-              placeholder="FOLDER_NAME"
-            />
-            <div class="mt-2 grid grid-cols-2 gap-2">
-              <button
-                class="bg-surface-container-high px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-surface transition-colors hover:bg-surface-container-low"
-                type="button"
-                @click="closeRenameFolderDialog"
-              >
-                Reject
-              </button>
-              <button
-                class="bg-primary-container px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-primary-container transition-colors hover:bg-primary disabled:opacity-50"
-                type="submit"
-                :disabled="actionPending || !renameFolderName.trim()"
-              >
-                Confirm
-              </button>
-            </div>
-          </form>
-
-          <form
-            v-if="showDeleteFolderDialog"
-            class="fixed z-40 w-72 bg-surface-container-highest/80 p-2 shadow-[0_0_28px_rgba(14,14,14,0.4)] backdrop-blur"
-            :style="deleteDialogStyle"
-            @submit.prevent="deleteFromFolderDialog"
-            :aria-busy="actionPending"
-          >
-            <p
-              v-if="actionError"
-              role="alert"
-              class="mb-3 bg-error-container p-3 text-sm text-on-error-container"
-            >
-              {{ actionError }}
-            </p>
-            <label class="block text-[10px] font-black uppercase tracking-widest text-error">
-              Delete_{{ deletingSubjectType }}
-            </label>
-            <div class="mt-2 bg-surface-container-low p-3">
-              <p class="truncate text-sm font-black uppercase tracking-tight text-on-surface">
-                {{ deletingSubjectName }}
-              </p>
               <p
-                class="mt-2 text-[9px] font-bold uppercase leading-relaxed tracking-widest text-on-surface-variant"
+                v-if="uploadStore.rejectedItems.length > 0"
+                class="mt-2 text-[9px] font-bold uppercase tracking-widest text-error"
               >
-                {{ deletingImpactText }}
+                Rejected: {{ uploadStore.rejectedItems.join(', ') }}
               </p>
-            </div>
-            <div class="mt-2 grid grid-cols-2 gap-2">
-              <button
-                class="bg-surface-container-high px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-surface transition-colors hover:bg-surface-container-low"
-                type="button"
-                @click="closeDeleteFolderDialog"
-              >
-                Reject
-              </button>
-              <button
-                class="bg-error px-3 py-2 text-[10px] font-black uppercase tracking-widest text-on-error transition-colors hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50"
-                type="submit"
-                :disabled="actionPending || (!deletingFolder && !deletingMedia)"
-              >
-                Delete
-              </button>
-            </div>
-          </form>
 
-          <div
-            v-if="showActionDialog"
-            class="absolute bottom-16 right-0 w-48 bg-surface-container-highest/80 p-2 shadow-[0_0_28px_rgba(14,14,14,0.4)] backdrop-blur"
-          >
-            <button
-              class="flex w-full items-center gap-3 bg-primary-container px-3 py-3 text-left text-[10px] font-black uppercase tracking-widest text-on-primary-container transition-colors hover:bg-primary"
-              type="button"
-              @click="openFilePicker"
+              <div v-if="uploadStore.draftItems.length" class="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  class="btn-secondary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="button"
+                  @click="rejectUploadQueue"
+                >
+                  Reject
+                </button>
+                <button
+                  class="btn-primary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="button"
+                  @click="processAll"
+                >
+                  Confirm
+                </button>
+              </div>
+            </div>
+          </Transition>
+
+          <Transition name="fab-pop">
+            <form
+              v-if="showFolderDialog"
+              class="absolute bottom-15 right-0 w-72 border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+              @submit.prevent="createFolderFromDialog"
+              :aria-busy="actionPending"
             >
-              <span class="material-symbols-outlined text-lg">upload_file</span>
-              Upload_File
-            </button>
-            <button
-              class="mt-2 flex w-full items-center gap-3 bg-surface-container-high px-3 py-3 text-left text-[10px] font-black uppercase tracking-widest text-on-surface transition-colors hover:bg-surface-container-low"
-              type="button"
-              @click="openFolderDialog"
-            >
-              <span class="material-symbols-outlined text-lg text-primary-container"
-                >create_new_folder</span
+              <p
+                v-if="actionError"
+                role="alert"
+                class="mb-3 bg-error-container p-3 text-xs text-on-error-container"
               >
-              New_Folder
-            </button>
-          </div>
+                {{ actionError }}
+              </p>
+              <label
+                for="new-folder-name"
+                class="block text-[10px] font-black uppercase tracking-widest text-secondary"
+              >
+                New folder
+              </label>
+              <input
+                id="new-folder-name"
+                ref="newFolderInputRef"
+                v-model="newFolderName"
+                class="mt-2 w-full border border-outline-variant/35 bg-surface-container-high px-3 py-2.5 text-sm font-bold uppercase tracking-tight text-on-surface outline-none transition-colors focus:border-primary-container"
+                type="text"
+                autocomplete="off"
+                placeholder="FOLDER_NAME"
+              />
+              <div class="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  class="btn-secondary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="button"
+                  @click="closeFolderDialog"
+                >
+                  Cancel
+                </button>
+                <button
+                  class="btn-primary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="submit"
+                  :disabled="actionPending || !newFolderName.trim()"
+                >
+                  Confirm
+                </button>
+              </div>
+            </form>
+          </Transition>
+
+          <Transition name="fab-pop">
+            <form
+              v-if="showRenameFolderDialog"
+              class="absolute bottom-15 right-0 w-72 border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+              @submit.prevent="renameFolderFromDialog"
+              :aria-busy="actionPending"
+            >
+              <p
+                v-if="actionError"
+                role="alert"
+                class="mb-3 bg-error-container p-3 text-xs text-on-error-container"
+              >
+                {{ actionError }}
+              </p>
+              <label
+                for="rename-folder-name"
+                class="block text-[10px] font-black uppercase tracking-widest text-secondary"
+              >
+                Rename folder
+              </label>
+              <p
+                class="mt-1 truncate text-[10px] font-bold uppercase tracking-widest text-on-surface-variant"
+              >
+                {{ renamingFolder?.name }}
+              </p>
+              <input
+                id="rename-folder-name"
+                ref="renameFolderInputRef"
+                v-model="renameFolderName"
+                class="mt-2 w-full border border-outline-variant/35 bg-surface-container-high px-3 py-2.5 text-sm font-bold uppercase tracking-tight text-on-surface outline-none transition-colors focus:border-primary-container"
+                type="text"
+                autocomplete="off"
+                placeholder="FOLDER_NAME"
+              />
+              <div class="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  class="btn-secondary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="button"
+                  @click="closeRenameFolderDialog"
+                >
+                  Cancel
+                </button>
+                <button
+                  class="btn-primary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="submit"
+                  :disabled="actionPending || !renameFolderName.trim()"
+                >
+                  Confirm
+                </button>
+              </div>
+            </form>
+          </Transition>
+
+          <Transition name="menu-pop">
+            <form
+              v-if="showDeleteFolderDialog"
+              class="fixed z-40 w-72 border border-outline-variant/55 border-t-2 border-t-error bg-surface-container-lowest/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+              :style="deleteDialogStyle"
+              @submit.prevent="deleteFromFolderDialog"
+              :aria-busy="actionPending"
+            >
+              <p
+                v-if="actionError"
+                role="alert"
+                class="mb-3 bg-error-container p-3 text-xs text-on-error-container"
+              >
+                {{ actionError }}
+              </p>
+              <label class="block text-[10px] font-black uppercase tracking-widest text-error">
+                Delete_{{ deletingSubjectType }}
+              </label>
+              <div class="mt-2 border border-outline-variant/25 bg-surface-container-low p-3">
+                <p class="truncate text-sm font-black uppercase tracking-tight text-on-surface">
+                  {{ deletingSubjectName }}
+                </p>
+                <p
+                  class="mt-2 text-[10px] font-bold uppercase leading-relaxed tracking-wider text-on-surface-variant"
+                >
+                  {{ deletingImpactText }}
+                </p>
+              </div>
+              <div class="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  class="btn-secondary px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="button"
+                  @click="closeDeleteFolderDialog"
+                >
+                  Cancel
+                </button>
+                <button
+                  class="btn-danger px-3 py-2 text-[10px] font-black uppercase tracking-widest"
+                  type="submit"
+                  :disabled="actionPending || (!deletingFolder && !deletingMedia)"
+                >
+                  Delete
+                </button>
+              </div>
+            </form>
+          </Transition>
+
+          <Transition name="fab-pop">
+            <div
+              v-if="showActionDialog"
+              class="absolute bottom-15 right-0 w-52 border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-md"
+            >
+              <button
+                class="btn-primary w-full justify-start gap-3 px-3 py-3 text-left text-[11px] font-black uppercase tracking-[0.14em]"
+                type="button"
+                @click="openFilePicker"
+              >
+                <span class="material-symbols-outlined text-lg" aria-hidden="true"
+                  >upload_file</span
+                >
+                Upload_File
+              </button>
+              <button
+                class="btn-secondary mt-1.5 w-full justify-start gap-3 px-3 py-3 text-left text-[11px] font-black uppercase tracking-[0.14em]"
+                type="button"
+                @click="openFolderDialog"
+              >
+                <span
+                  class="material-symbols-outlined text-lg text-primary-container"
+                  aria-hidden="true"
+                  >create_new_folder</span
+                >
+                New_Folder
+              </button>
+            </div>
+          </Transition>
 
           <button
-            class="h-14 w-14 bg-primary-container text-on-primary-container text-3xl font-black leading-none transition-colors hover:bg-primary"
+            class="btn-primary h-12 w-12 p-0 shadow-[0_10px_24px_rgba(0,0,0,0.4)]"
             type="button"
-            aria-label="Open folder actions"
+            :aria-label="hasFloatingDialog ? 'Close folder actions' : 'Open folder actions'"
+            :aria-expanded="hasFloatingDialog"
             @click="toggleActionDialog"
           >
-            +
+            <Plus
+              class="h-6 w-6 transition-transform duration-150 ease-out"
+              :class="hasFloatingDialog ? 'rotate-45' : ''"
+              :stroke-width="2.5"
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>

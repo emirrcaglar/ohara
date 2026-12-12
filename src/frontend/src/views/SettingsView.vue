@@ -128,7 +128,8 @@ async function toggleScrollReadingForManga() {
 
           <button
             type="button"
-            class="w-full bg-surface-container-high p-6 text-left transition-colors hover:bg-surface-container-highest active:scale-[0.99]"
+            class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 hover:border-outline/60 hover:bg-surface-container-highest active:translate-y-px"
+            :class="isLight ? 'border-l-primary-container' : 'border-l-outline-variant/50'"
             role="switch"
             :aria-checked="isLight"
             :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'"
@@ -150,12 +151,15 @@ async function toggleScrollReadingForManga() {
                 </div>
 
                 <div
-                  class="w-14 h-7 bg-surface-container-lowest p-1 flex transition-all duration-75 shrink-0"
-                  :class="isLight ? 'justify-end' : 'justify-start'"
+                  class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
                 >
                   <div
-                    class="w-5 h-5 transition-colors"
-                    :class="isLight ? 'bg-primary-container' : 'bg-outline-variant/40'"
+                    class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
+                    :class="
+                      isLight
+                        ? 'translate-x-6 bg-primary-container'
+                        : 'translate-x-0 bg-outline-variant/60'
+                    "
                   ></div>
                 </div>
               </div>
@@ -166,7 +170,7 @@ async function toggleScrollReadingForManga() {
                 >
                   {{ isLight ? 'KINETIC_TERMINAL_LIGHT' : 'TERMINAL_DARK' }}
                 </span>
-                <span class="material-symbols-outlined text-primary-container">
+                <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
                   {{ isLight ? 'light_mode' : 'dark_mode' }}
                 </span>
               </div>
@@ -201,7 +205,10 @@ async function toggleScrollReadingForManga() {
           <div class="space-y-4">
             <button
               type="button"
-              class="w-full bg-surface-container-high p-6 text-left transition-colors hover:bg-surface-container-highest active:scale-[0.99]"
+              class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 enabled:hover:border-outline/60 enabled:hover:bg-surface-container-highest enabled:active:translate-y-px disabled:opacity-45"
+              :class="
+                scrollReadingForManga ? 'border-l-primary-container' : 'border-l-outline-variant/50'
+              "
               role="switch"
               :aria-checked="scrollReadingForManga"
               aria-label="Scroll reading for manga"
@@ -224,13 +231,14 @@ async function toggleScrollReadingForManga() {
                   </div>
 
                   <div
-                    class="w-14 h-7 bg-surface-container-lowest p-1 flex transition-all duration-75 shrink-0"
-                    :class="scrollReadingForManga ? 'justify-end' : 'justify-start'"
+                    class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
                   >
                     <div
-                      class="w-5 h-5 transition-colors"
+                      class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
                       :class="
-                        scrollReadingForManga ? 'bg-primary-container' : 'bg-outline-variant/40'
+                        scrollReadingForManga
+                          ? 'translate-x-6 bg-primary-container'
+                          : 'translate-x-0 bg-outline-variant/60'
                       "
                     ></div>
                   </div>
@@ -250,7 +258,7 @@ async function toggleScrollReadingForManga() {
                             : 'SWIPE'
                     }}
                   </span>
-                  <span class="material-symbols-outlined text-primary-container">
+                  <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
                     {{ scrollReadingForManga ? 'vertical_align_bottom' : 'swipe' }}
                   </span>
                 </div>
@@ -259,7 +267,12 @@ async function toggleScrollReadingForManga() {
 
             <button
               type="button"
-              class="w-full bg-surface-container-high p-6 text-left transition-colors enabled:hover:bg-surface-container-highest enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+              class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 enabled:hover:border-outline/60 enabled:hover:bg-surface-container-highest enabled:active:translate-y-px disabled:opacity-45"
+              :class="
+                rightToLeftSwipeForManga && !scrollReadingForManga
+                  ? 'border-l-primary-container'
+                  : 'border-l-outline-variant/50'
+              "
               role="switch"
               :aria-checked="rightToLeftSwipeForManga"
               aria-label="Right to left swipe for manga"
@@ -282,13 +295,14 @@ async function toggleScrollReadingForManga() {
                   </div>
 
                   <div
-                    class="w-14 h-7 bg-surface-container-lowest p-1 flex transition-all duration-75 shrink-0"
-                    :class="rightToLeftSwipeForManga ? 'justify-end' : 'justify-start'"
+                    class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
                   >
                     <div
-                      class="w-5 h-5 transition-colors"
+                      class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
                       :class="
-                        rightToLeftSwipeForManga ? 'bg-primary-container' : 'bg-outline-variant/40'
+                        rightToLeftSwipeForManga
+                          ? 'translate-x-6 bg-primary-container'
+                          : 'translate-x-0 bg-outline-variant/60'
                       "
                     ></div>
                   </div>
@@ -308,7 +322,7 @@ async function toggleScrollReadingForManga() {
                             : 'DISABLED'
                     }}
                   </span>
-                  <span class="material-symbols-outlined text-primary-container">
+                  <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
                     {{ rightToLeftSwipeForManga ? 'swipe_left' : 'swipe' }}
                   </span>
                 </div>
@@ -328,15 +342,18 @@ async function toggleScrollReadingForManga() {
           Read manga stored on your Windows PC, here or on another device at home. Open setup on the
           PC with the files. Your manga stays there.
         </p>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-2.5">
           <a
             href="ohara-lan://setup"
-            class="bg-primary-container px-4 py-2 font-semibold text-on-primary-container"
+            class="btn-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
             @click="openLANSetup"
           >
             Open sharing setup
           </a>
-          <a href="/downloads/ohara-lan.exe" class="bg-surface-container-high px-4 py-2">
+          <a
+            href="/downloads/ohara-lan.exe"
+            class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
+          >
             Download for Windows
           </a>
         </div>
@@ -344,17 +361,21 @@ async function toggleScrollReadingForManga() {
           First time? Download and run the companion once. Then click
           <strong>Open sharing setup</strong> here.
         </p>
-        <details class="space-y-3 bg-surface-container p-3 text-sm">
-          <summary class="cursor-pointer font-semibold">Manage reading sync</summary>
+        <details class="space-y-3 border border-outline-variant/30 bg-surface-container p-4 text-sm">
+          <summary
+            class="cursor-pointer text-xs font-bold uppercase tracking-wider text-on-surface transition-colors hover:text-primary"
+          >
+            Manage reading sync
+          </summary>
           <p class="text-on-surface-variant">
             Sync is optional. Use a token to connect the PC library to this account. Creating a new
             token or revoking the current one stops sync for any PC using the old token.
           </p>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-2.5">
             <button
               type="button"
               :disabled="lanBusy"
-              class="bg-primary-container px-4 py-2 text-on-primary-container disabled:opacity-50"
+              class="btn-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
               @click="changeLANToken(false)"
             >
               Generate sync token
@@ -362,7 +383,7 @@ async function toggleScrollReadingForManga() {
             <button
               type="button"
               :disabled="lanBusy"
-              class="bg-surface-container-high px-4 py-2 disabled:opacity-50"
+              class="btn-danger-outline px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
               @click="changeLANToken(true)"
             >
               Revoke token
@@ -403,11 +424,11 @@ async function toggleScrollReadingForManga() {
       </div>
       <button
         type="button"
-        class="sharp-focus p-2 text-on-surface-variant hover:bg-surface-container-high"
+        class="btn-icon h-9 w-9"
         aria-label="Close LAN setup"
         @click="lanDialog?.close()"
       >
-        <X class="h-5 w-5" aria-hidden="true" />
+        <X class="h-4 w-4" aria-hidden="true" />
       </button>
     </header>
     <div class="space-y-4 p-5">

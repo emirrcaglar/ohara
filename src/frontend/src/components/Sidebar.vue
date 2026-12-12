@@ -46,12 +46,12 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
         v-show="!item.adminOnly || authStore.user?.role === 'admin'"
         :key="item.name"
         :to="item.path"
-        class="flex items-center gap-4 px-6 py-4 transition-none"
+        class="sharp-focus flex items-center gap-4 border-l-4 px-6 py-4 transition-[background-color,color,border-color] duration-150"
         @click="emit('close')"
         :class="
           route.path === item.path
-            ? 'text-primary-container font-black border-l-4 border-primary-container bg-surface-container-high'
-            : 'text-on-surface-variant hover:bg-surface-container-high hover:text-primary'
+            ? 'border-primary-container bg-surface-container-high font-black text-primary-container'
+            : 'border-transparent text-on-surface-variant hover:border-outline-variant/50 hover:bg-surface-container-high hover:text-primary'
         "
       >
         <component :is="item.icon" class="w-5 h-5" />
@@ -62,14 +62,17 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
     <div v-if="authStore.user?.role === 'admin'" class="px-4 pb-3">
       <RouterLink
         to="/admin/approvals"
-        class="w-full py-4 px-4 bg-surface-container-high text-primary-container font-bold uppercase tracking-tighter text-sm text-left flex justify-between items-center group transition-transform active:translate-x-1 hover:bg-surface-container-highest"
+        class="btn-secondary group w-full justify-between px-4 py-3.5 text-left text-xs font-bold uppercase tracking-tighter text-primary-container"
         @click="emit('close')"
       >
         <div class="flex items-center gap-3">
           <ShieldCheck class="w-4 h-4" />
           USER_APPROVALS
         </div>
-        <span class="material-symbols-outlined group-hover:translate-x-1 transition-transform">
+        <span
+          class="material-symbols-outlined text-lg transition-transform duration-150 group-hover:translate-x-0.5"
+          aria-hidden="true"
+        >
           chevron_right
         </span>
       </RouterLink>
@@ -77,7 +80,7 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
 
     <button
       type="button"
-      class="p-4 bg-surface-container border-t border-surface-container-high flex items-center gap-3 w-full text-left hover:bg-surface-container-high transition-colors"
+      class="group sharp-focus flex w-full items-center gap-3 border-t border-outline-variant/25 bg-surface-container p-4 text-left transition-colors duration-150 hover:bg-surface-container-high active:translate-y-px"
       @click="showUserModal = true"
     >
       <div
@@ -86,7 +89,7 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
         <img
           v-if="userPfpUrl"
           :src="userPfpUrl"
-          class="w-full h-full object-cover grayscale brightness-75 contrast-125"
+          class="w-full h-full object-cover grayscale brightness-75 contrast-125 transition-[filter] duration-150 group-hover:grayscale-0 group-hover:brightness-100"
           alt="User avatar"
         />
         <span v-else class="material-symbols-outlined text-primary-container">person</span>
@@ -99,6 +102,12 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
           {{ authStore.user?.role || 'CONNECTED' }}
         </div>
       </div>
+      <span
+        class="material-symbols-outlined text-base text-outline transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-primary"
+        aria-hidden="true"
+      >
+        unfold_more
+      </span>
     </button>
 
     <UserModal :open="showUserModal" @close="showUserModal = false" />

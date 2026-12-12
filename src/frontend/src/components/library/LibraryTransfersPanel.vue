@@ -41,11 +41,12 @@ const emit = defineEmits<{
       <div class="p-6 border-b border-outline/30 flex items-center justify-between">
         <h3 class="text-xs font-black uppercase tracking-widest text-primary">Active_Transfers</h3>
         <button
-          class="text-on-surface-variant hover:text-on-surface"
+          class="btn-icon h-8 w-8"
           type="button"
+          aria-label="Close transfers panel"
           @click="emit('close')"
         >
-          <span class="material-symbols-outlined">close</span>
+          <span class="material-symbols-outlined text-base" aria-hidden="true">close</span>
         </button>
       </div>
 
@@ -53,12 +54,18 @@ const emit = defineEmits<{
         v-if="uploadStore.visibleTransfers.some((transfer) => transfer.needsFile)"
         class="border-b border-outline/30 px-6 py-4"
       >
-        <p class="text-xs leading-relaxed text-on-surface-variant">
-          <button class="cursor-pointer text-yellow-400" type="button" @click="selectFiles">
+        <div class="flex items-center justify-between gap-3">
+          <p class="text-xs leading-relaxed text-on-surface-variant">
+            Select files again to resume interrupted transfers.
+          </p>
+          <button
+            class="btn-secondary shrink-0 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-primary"
+            type="button"
+            @click="selectFiles"
+          >
             Select files
           </button>
-          again to resume.
-        </p>
+        </div>
       </div>
 
       <div class="flex-1 overflow-y-auto p-6 space-y-6">

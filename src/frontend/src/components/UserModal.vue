@@ -135,13 +135,26 @@ watch(
   },
 )
 
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !props.open) return
+  if (showPfpSelector.value) {
+    closePfpSelector()
+  } else if (showPasswordModal.value) {
+    showPasswordModal.value = false
+  } else {
+    closeUserModal()
+  }
+}
+
 onMounted(() => {
   updateTime()
   clockInterval = setInterval(updateTime, 1000)
+  window.addEventListener('keydown', handleGlobalKeydown)
 })
 
 onUnmounted(() => {
   if (clockInterval) clearInterval(clockInterval)
+  window.removeEventListener('keydown', handleGlobalKeydown)
 })
 </script>
 
@@ -206,34 +219,44 @@ onUnmounted(() => {
           class="w-full bg-surface-container-lowest border-2 border-primary-container p-6 relative"
           @click="closePfpSelectorFromUserModal"
         >
-          <div class="flex items-center gap-4 mb-8">
-            <button
-              type="button"
-              class="relative w-14 h-14 bg-surface-container-high border border-outline-variant flex items-center justify-center shrink-0 overflow-hidden group"
-              aria-label="Change avatar"
-              @click.stop="openPfpSelector"
-            >
-              <img
-                v-if="currentPfpUrl"
-                :src="currentPfpUrl"
-                class="w-full h-full object-cover grayscale brightness-75 contrast-125 group-hover:grayscale-0 group-hover:brightness-100 transition-all"
-                alt="Current user avatar"
-              />
-              <span v-else class="material-symbols-outlined text-4xl text-primary-container"
-                >person</span
+          <div class="flex items-start justify-between gap-3 mb-8">
+            <div class="flex items-center gap-4 min-w-0">
+              <button
+                type="button"
+                class="sharp-focus relative w-14 h-14 bg-surface-container-high border border-outline-variant flex items-center justify-center shrink-0 overflow-hidden group transition-colors hover:border-primary-container"
+                aria-label="Change avatar"
+                @click.stop="openPfpSelector"
               >
-              <span
-                class="absolute inset-0 hidden place-items-center bg-background/45 text-primary-container group-hover:grid"
-              >
-                <span class="material-symbols-outlined text-xl">edit</span>
-              </span>
-              <div class="absolute -bottom-1 -right-1 w-3 h-3 bg-primary-container"></div>
-            </button>
-            <div>
-              <div class="text-lg font-black leading-none text-on-surface tracking-tighter">
-                {{ authStore.user?.username || 'GUEST' }}
+                <img
+                  v-if="currentPfpUrl"
+                  :src="currentPfpUrl"
+                  class="w-full h-full object-cover grayscale brightness-75 contrast-125 group-hover:grayscale-0 group-hover:brightness-100 transition-all"
+                  alt="Current user avatar"
+                />
+                <span v-else class="material-symbols-outlined text-4xl text-primary-container"
+                  >person</span
+                >
+                <span
+                  class="absolute inset-0 hidden place-items-center bg-background/55 text-primary-container group-hover:grid"
+                >
+                  <span class="material-symbols-outlined text-xl" aria-hidden="true">edit</span>
+                </span>
+                <div class="absolute -bottom-1 -right-1 w-3 h-3 bg-primary-container"></div>
+              </button>
+              <div class="min-w-0">
+                <div class="truncate text-lg font-black leading-none text-on-surface tracking-tighter">
+                  {{ authStore.user?.username || 'GUEST' }}
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              class="btn-icon h-8 w-8 shrink-0"
+              aria-label="Close user panel"
+              @click="closeUserModal"
+            >
+              <span class="material-symbols-outlined text-base" aria-hidden="true">close</span>
+            </button>
           </div>
 
           <div class="space-y-3 mb-8">
@@ -241,27 +264,29 @@ onUnmounted(() => {
               class="flex justify-between text-[10px] border-b border-surface-container-high pb-1"
             >
               <span class="opacity-60 uppercase">System Time</span>
-              <span class="font-mono">{{ currentTime }}</span>
+              <span class="font-mono tabular-nums">{{ currentTime }}</span>
             </div>
           </div>
 
           <div class="flex flex-col gap-2">
             <button
               type="button"
-              class="w-full bg-primary-container text-on-primary-container font-black py-4 flex items-center justify-center gap-3 active:scale-95 transition-transform"
+              class="btn-primary w-full py-3.5 text-xs font-black tracking-widest"
               @click="handleLogout"
             >
-              <span class="material-symbols-outlined">logout</span>
-              <span class="tracking-widest">LOGOUT</span>
+              <span class="material-symbols-outlined text-lg" aria-hidden="true">logout</span>
+              <span>LOGOUT</span>
             </button>
             <button
               v-if="!authStore.user?.lan"
               type="button"
-              class="w-full bg-transparent text-secondary border border-secondary py-3 flex items-center justify-center gap-3 active:scale-95 transition-transform mt-1"
+              class="sharp-focus mt-1 inline-flex w-full items-center justify-center gap-2.5 border border-secondary/70 bg-transparent py-3 text-[10px] font-bold uppercase tracking-[0.2em] text-secondary transition-[background-color,color,border-color,transform] duration-150 hover:border-secondary hover:bg-secondary hover:text-on-secondary active:translate-y-px"
               @click="openPasswordModal"
             >
-              <span class="material-symbols-outlined text-sm font-bold">key</span>
-              <span class="text-[10px] font-bold tracking-[0.2em]">CHANGE_PASSWORD</span>
+              <span class="material-symbols-outlined text-sm font-bold" aria-hidden="true"
+                >key</span
+              >
+              <span>CHANGE_PASSWORD</span>
             </button>
           </div>
 
@@ -278,11 +303,23 @@ onUnmounted(() => {
         class="w-full max-w-80 bg-surface-container-lowest border-2 border-secondary p-6 relative"
         @submit.prevent="handlePasswordSubmit"
       >
-        <div class="flex items-center gap-3 mb-6 border-b border-surface-container-high pb-4">
-          <span class="material-symbols-outlined text-secondary">shield_lock</span>
-          <div class="text-lg font-black leading-none text-on-surface tracking-tighter uppercase">
-            PASSWORD_UPDATE
+        <div class="flex items-center justify-between gap-3 mb-6 border-b border-surface-container-high pb-4">
+          <div class="flex items-center gap-3">
+            <span class="material-symbols-outlined text-secondary" aria-hidden="true"
+              >shield_lock</span
+            >
+            <div class="text-lg font-black leading-none text-on-surface tracking-tighter uppercase">
+              PASSWORD_UPDATE
+            </div>
           </div>
+          <button
+            type="button"
+            class="btn-icon h-8 w-8"
+            aria-label="Close password form"
+            @click="showPasswordModal = false"
+          >
+            <span class="material-symbols-outlined text-base" aria-hidden="true">close</span>
+          </button>
         </div>
 
         <div
@@ -360,13 +397,17 @@ onUnmounted(() => {
 
         <button
           type="submit"
-          class="w-full bg-secondary text-on-secondary font-black py-4 flex items-center justify-center gap-3 active:scale-95 transition-transform disabled:opacity-50 disabled:cursor-not-allowed"
+          class="sharp-focus inline-flex w-full items-center justify-center gap-3 border border-secondary bg-secondary py-3.5 text-xs font-black uppercase tracking-widest text-on-secondary transition-[background-color,border-color,opacity,transform] duration-150 hover:opacity-90 active:translate-y-px disabled:opacity-45"
           :disabled="isChangingPassword"
         >
-          <span class="material-symbols-outlined font-bold">
+          <span
+            class="material-symbols-outlined text-lg font-bold"
+            :class="isChangingPassword ? 'animate-spin' : ''"
+            aria-hidden="true"
+          >
             {{ isChangingPassword ? 'refresh' : 'sync_lock' }}
           </span>
-          <span class="tracking-widest text-xs">
+          <span>
             {{ isChangingPassword ? 'SUBMITTING' : 'SUBMIT_CHANGES' }}
           </span>
         </button>
