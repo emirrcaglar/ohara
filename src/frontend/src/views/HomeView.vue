@@ -46,7 +46,7 @@ function localHistoryChapter(entry: LANReadingHistory, index: number): HistoryCh
     parserVersion: '',
     path: '',
     pageCount: entry.pageCount,
-    currentPage: entry.progress.page,
+    currentPage: entry.displayPage ?? entry.progress.page,
     fileExtension: '.cbz',
     updatedAt: entry.progress.readAt,
   }

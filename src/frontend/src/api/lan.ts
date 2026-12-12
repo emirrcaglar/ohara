@@ -10,6 +10,7 @@ export interface LANReadingHistory {
   seriesTitle: string
   metadata: MangaMetadata
   pageCount: number
+  displayPage?: number
   progress: { page: number; readAt: string }
 }
 

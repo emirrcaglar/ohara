@@ -133,15 +133,26 @@ func (db *DB) MangaChapters(current *MangaRow) ([]ChapterSummary, error) {
 }
 
 func (db *DB) GetMangaProgress(userID, mangaID int64) (int, error) {
-	var page int
-	err := db.QueryRow(
-		`SELECT page FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
-		userID, mangaID,
-	).Scan(&page)
-	if err == sql.ErrNoRows {
-		return 0, nil
+	progress, err := db.GetMangaReadingProgress(userID, mangaID)
+	if progress == nil {
+		return 0, err
 	}
-	return page, err
+	return progress.Page, nil
+}
+
+func (db *DB) GetMangaReadingProgress(userID, mangaID int64) (*ReadingProgress, error) {
+	var progress ReadingProgress
+	err := db.QueryRow(
+		`SELECT page, updated_at FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
+		userID, mangaID,
+	).Scan(&progress.Page, &progress.ReadAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &progress, nil
 }
 
 func (db *DB) UpsertMangaProgress(userID, mangaID int64, page int) error {

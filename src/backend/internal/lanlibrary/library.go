@@ -142,10 +142,14 @@ func (l *Library) Scan(ctx context.Context) error {
 	defer l.mu.Unlock()
 	if l.files == nil || !maps.Equal(files, l.files) {
 		available := make(map[int64]struct{}, len(files))
-		for id := range files {
+		filenames := make(map[int64]string, len(files))
+		for id, file := range files {
 			available[id] = struct{}{}
+			if previous, ok := l.files[id]; !ok || previous.name != file.name {
+				filenames[id] = filepath.Base(file.name)
+			}
 		}
-		if err := l.database.SetLANAvailability(available); err != nil {
+		if err := l.database.UpdateLANCatalog(available, filenames); err != nil {
 			return err
 		}
 	}

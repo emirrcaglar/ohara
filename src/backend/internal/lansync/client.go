@@ -10,17 +10,20 @@ import (
 	"path/filepath"
 
 	"ohara/src/internal/db"
+	"ohara/src/internal/media/manga"
 )
 
 type Client struct {
-	HTTP   *http.Client
-	Server string
-	Token  string
+	HTTP           *http.Client
+	Server         string
+	Token          string
+	OpenLANArchive func(int64) (*manga.Archive, error)
 }
 
 func (c *Client) Sync(ctx context.Context, database *db.DB, localUserID int64) error {
 	var account struct {
-		UserID int64 `json:"userId"`
+		UserID      int64 `json:"userId"`
+		DisplayPage bool  `json:"displayPage"`
 	}
 	if err := c.request(ctx, http.MethodGet, "/api/lan/account", nil, &account); err != nil {
 		return err
@@ -46,6 +49,13 @@ func (c *Client) Sync(ctx context.Context, database *db.DB, localUserID int64) e
 			}
 			if row.UpdatedAt != nil && row.Progress >= 0 && row.Progress < row.PageCount {
 				batch[i].Progress = &db.ReadingProgress{Page: row.Progress, ReadAt: *row.UpdatedAt}
+				if account.DisplayPage && c.OpenLANArchive != nil {
+					if archive, err := c.OpenLANArchive(row.ID); err == nil {
+						page := archive.DisplayPage(row.Progress)
+						batch[i].DisplayPage = &page
+						archive.Close()
+					}
+				}
 			}
 		}
 		var progress []*db.ReadingProgress

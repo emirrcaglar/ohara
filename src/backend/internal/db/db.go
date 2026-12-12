@@ -246,6 +246,9 @@ func migrate(conn *sql.DB, seedAdmin bool) (bool, error) {
 	if err := addColumnIfMissing(conn, "manga", "folder_id", "INTEGER REFERENCES folder(id) ON DELETE SET NULL"); err != nil {
 		return false, err
 	}
+	if err := addColumnIfMissing(conn, "lan_history", "display_page", "INTEGER"); err != nil {
+		return false, err
+	}
 
 	for _, column := range []struct{ name, definition string }{
 		{"series_title", "TEXT NOT NULL DEFAULT ''"},

@@ -129,7 +129,7 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 func SetupLANRoutes(database *db.DB, log *logger.Logger, library *lanlibrary.Library) http.Handler {
 	mux := http.NewServeMux()
 	auth := &handler.AuthHandler{DB: database, Log: log, LAN: true}
-	lan := &handler.LANHandler{DB: database, Log: log}
+	lan := &handler.LANHandler{DB: database, Log: log, OpenLANArchive: library.Open}
 	setupReadingRoutes(mux, database, log,
 		auth,
 		&handler.MangaHandler{DB: database, Log: log, OpenLANArchive: library.Open},

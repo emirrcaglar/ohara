@@ -45,7 +45,7 @@ func (c *Cache) key(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("v1:%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())))), nil
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("v2:%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())))), nil
 }
 
 // Open only looks for a finished thumbnail; it never decodes or compresses images.

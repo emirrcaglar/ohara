@@ -17,8 +17,9 @@ import (
 )
 
 type LANHandler struct {
-	DB  *db.DB
-	Log *logger.Logger
+	DB             *db.DB
+	Log            *logger.Logger
+	OpenLANArchive func(int64) (*manga.Archive, error)
 }
 
 func (h *LANHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +57,9 @@ func (h *LANHandler) tokenUser(w http.ResponseWriter, r *http.Request) (int64, b
 func (h *LANHandler) Account(w http.ResponseWriter, r *http.Request) {
 	if id, ok := h.tokenUser(w, r); ok {
 		writeLANJSON(w, struct {
-			UserID int64 `json:"userId"`
-		}{id})
+			UserID      int64 `json:"userId"`
+			DisplayPage bool  `json:"displayPage"`
+		}{id, true})
 	}
 }
 
@@ -81,13 +83,21 @@ func (h *LANHandler) Sync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid LAN sync batch", http.StatusBadRequest)
 		return
 	}
-	for _, chapter := range chapters {
+	now := time.Now()
+	for i, chapter := range chapters {
 		if !validFingerprint(chapter.Fingerprint) || chapter.PageCount < 1 || len(chapter.Filename) > 1024 ||
 			strings.ContainsAny(chapter.Filename, "\\/\x00") || !strings.EqualFold(path.Ext(chapter.Filename), ".cbz") ||
+			(chapter.DisplayPage != nil && (*chapter.DisplayPage < 0 || *chapter.DisplayPage >= chapter.PageCount)) ||
 			(chapter.Progress != nil && (chapter.Progress.Page < 0 || chapter.Progress.Page >= chapter.PageCount ||
-				chapter.Progress.ReadAt.IsZero() || chapter.Progress.ReadAt.After(time.Now().Add(time.Minute)))) {
+				chapter.Progress.ReadAt.IsZero())) {
 			http.Error(w, "Invalid LAN chapter or reading time", http.StatusBadRequest)
 			return
+		}
+		// Leave a clock-skewed update pending on the PC without rejecting
+		// other chapters or accepting a timestamp that can mask newer reads.
+		if chapter.Progress != nil && chapter.Progress.ReadAt.After(now.Add(time.Minute)) {
+			chapters[i].Progress = nil
+			chapters[i].DisplayPage = nil
 		}
 	}
 	result, err := lansync.Exchange(r.Context(), h.DB, id, chapters)
@@ -135,11 +145,21 @@ func (h *LANHandler) Resume(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not look up the chapter on this PC", http.StatusInternalServerError)
 		return
 	}
+	archive, err := h.OpenLANArchive(chapter.ID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer archive.Close()
+	page := 0
+	if chapter.UpdatedAt != nil {
+		page = archive.DisplayPage(chapter.Progress)
+	}
 	writeLANJSON(w, struct {
 		ID        int64 `json:"id"`
 		Page      int   `json:"page"`
 		PageCount int   `json:"pageCount"`
-	}{chapter.ID, max(0, min(chapter.Progress, chapter.PageCount-1)), chapter.PageCount})
+	}{chapter.ID, max(0, min(page, chapter.PageCount-1)), chapter.PageCount})
 }
 
 func writeLANJSON(w http.ResponseWriter, value any) {

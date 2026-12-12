@@ -48,6 +48,10 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]MangaResponse, 0, len(records))
 	for _, m := range records {
+		page := 0
+		if m.UpdatedAt != nil {
+			page = h.displayPage(&m, m.Progress)
+		}
 		items = append(items, MangaResponse{
 			ID:            m.ID,
 			FolderID:      m.FolderID,
@@ -57,7 +61,7 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 			Metadata:      m.Metadata,
 			ParserVersion: m.ParserVersion,
 			PageCount:     m.PageCount,
-			CurrentPage:   m.Progress,
+			CurrentPage:   page,
 			UpdatedAt:     m.UpdatedAt,
 			FileExtension: filepath.Ext(m.Path),
 		})
@@ -134,14 +138,24 @@ func (h *MangaHandler) HandleMangaCover(w http.ResponseWriter, r *http.Request) 
 	h.serveMangaPage(w, r, m, 0, "private, no-store, no-transform")
 }
 
-func (h *MangaHandler) serveMangaPage(w http.ResponseWriter, r *http.Request, m *db.MangaRow, pageIndex int, cacheControl string) {
-	var archive *manga.Archive
-	var err error
+func (h *MangaHandler) openArchive(m *db.MangaRow) (*manga.Archive, error) {
 	if h.OpenLANArchive != nil {
-		archive, err = h.OpenLANArchive(m.ID)
-	} else {
-		archive, err = manga.Open(m.Path)
+		return h.OpenLANArchive(m.ID)
 	}
+	return manga.Open(m.Path)
+}
+
+func (h *MangaHandler) displayPage(m *db.MangaRow, storedPage int) int {
+	archive, err := h.openArchive(m)
+	if err != nil {
+		return storedPage
+	}
+	defer archive.Close()
+	return archive.DisplayPage(storedPage)
+}
+
+func (h *MangaHandler) serveMangaPage(w http.ResponseWriter, r *http.Request, m *db.MangaRow, pageIndex int, cacheControl string) {
+	archive, err := h.openArchive(m)
 	if err != nil {
 		http.Error(w, "Page not found", http.StatusNotFound)
 		return
@@ -244,7 +258,15 @@ func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Reques
 	}
 
 	user := GetUser(r.Context())
-	if err := h.DB.UpsertMangaProgress(user.ID, m.ID, pageIndex); err != nil {
+	storedPage := pageIndex
+	if archive, err := h.openArchive(m); err == nil {
+		storedPage = archive.StoredPage(pageIndex)
+		archive.Close()
+	} else if h.OpenLANArchive != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := h.DB.UpsertMangaProgress(user.ID, m.ID, storedPage); err != nil {
 		if h.Log != nil {
 			h.Log.Error("[manga] progress save failed manga=%d page=%d err=%v", m.ID, pageIndex, err)
 		}
@@ -267,6 +289,14 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to load chapters", http.StatusInternalServerError)
 		return
 	}
+	page := 0
+	if user := GetUser(r.Context()); user != nil {
+		page, err = h.readingPage(user.ID, m)
+		if err != nil {
+			http.Error(w, "Failed to fetch progress", http.StatusInternalServerError)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(MangaDetailResponse{
 		Chapters:      chapters,
@@ -279,7 +309,7 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		ParserVersion: m.ParserVersion,
 		Path:          m.Path,
 		PageCount:     m.PageCount,
-		CurrentPage:   m.Progress,
+		CurrentPage:   page,
 	})
 }
 
@@ -305,11 +335,19 @@ func (h *MangaHandler) HandleMangaResume(w http.ResponseWriter, r *http.Request)
 	}
 
 	user := GetUser(r.Context())
-	page, err := h.DB.GetMangaProgress(user.ID, m.ID)
+	page, err := h.readingPage(user.ID, m)
 	if err != nil {
 		http.Error(w, "Failed to fetch progress", http.StatusInternalServerError)
 		return
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/reader?manga=%d&page=%d&total=%d", m.ID, page, m.PageCount), http.StatusFound)
+}
+
+func (h *MangaHandler) readingPage(userID int64, m *db.MangaRow) (int, error) {
+	progress, err := h.DB.GetMangaReadingProgress(userID, m.ID)
+	if err != nil || progress == nil {
+		return 0, err
+	}
+	return h.displayPage(m, progress.Page), nil
 }

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"ohara/src/internal/media/manga"
 )
 
 type ReadingProgress struct {
@@ -18,9 +21,15 @@ type LANChapter struct {
 	Filename    string           `json:"filename"`
 	PageCount   int              `json:"pageCount"`
 	Progress    *ReadingProgress `json:"progress,omitempty"`
+	DisplayPage *int             `json:"displayPage,omitempty"`
 }
 
 func (db *DB) SetLANAvailability(available map[int64]struct{}) error {
+	return db.UpdateLANCatalog(available, nil)
+}
+
+// UpdateLANCatalog publishes archive availability and renames in the same transaction.
+func (db *DB) UpdateLANCatalog(available map[int64]struct{}, filenames map[int64]string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -31,6 +40,34 @@ func (db *DB) SetLANAvailability(available map[int64]struct{}) error {
 	}
 	for id := range available {
 		if _, err := tx.Exec(`UPDATE manga SET available = 1 WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	for id, filename := range filenames {
+		var path string
+		if err := tx.QueryRow(`SELECT path FROM manga WHERE id = ?`, id).Scan(&path); err != nil {
+			return err
+		}
+		if filepath.Base(path) == filename {
+			continue
+		}
+		series, metadata := manga.ParseFilename(filename)
+		metadataJSON, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		var folderID *int64
+		if series != "" {
+			id, err := mangaSeriesFolder(tx, nil, series)
+			if err != nil {
+				return err
+			}
+			folderID = &id
+		}
+		title := strings.TrimSuffix(filename, filepath.Ext(filename))
+		if _, err := tx.Exec(`UPDATE manga SET path = ?, title = ?, folder_id = ?, series_title = ?,
+			metadata_json = ?, parser_version = ? WHERE id = ?`, filepath.Join(filepath.Dir(path), filename),
+			title, folderID, series, string(metadataJSON), manga.ParserVersion, id); err != nil {
 			return err
 		}
 	}
@@ -59,10 +96,10 @@ func (db *DB) LANSyncRows(userID int64) ([]MangaRow, error) {
 func (db *DB) LANChapterByFingerprint(userID int64, fingerprint string) (MangaRow, error) {
 	var row MangaRow
 	pathPrefix := filepath.Join("lan-library", fingerprint) + string(filepath.Separator)
-	err := db.QueryRow(`SELECT m.id, m.page_count, COALESCE(p.page, 0)
+	err := db.QueryRow(`SELECT m.id, m.page_count, COALESCE(p.page, 0), p.updated_at
 		FROM manga m LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
 		WHERE m.available = 1 AND m.path LIKE ? ORDER BY m.id LIMIT 1`, userID, pathPrefix+"%").
-		Scan(&row.ID, &row.PageCount, &row.Progress)
+		Scan(&row.ID, &row.PageCount, &row.Progress, &row.UpdatedAt)
 	return row, err
 }
 
@@ -87,7 +124,7 @@ func (db *DB) BindLANAccount(server string, userID int64) error {
 }
 
 func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
-	rows, err := db.Query(`SELECT fingerprint, filename, page_count, page, read_at FROM lan_history
+	rows, err := db.Query(`SELECT fingerprint, filename, page_count, page, read_at, display_page FROM lan_history
 		WHERE user_id = ? ORDER BY read_at DESC LIMIT 24`, userID)
 	if err != nil {
 		return nil, err
@@ -97,7 +134,7 @@ func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
 	for rows.Next() {
 		var entry LANChapter
 		entry.Progress = &ReadingProgress{}
-		if err := rows.Scan(&entry.Fingerprint, &entry.Filename, &entry.PageCount, &entry.Progress.Page, &entry.Progress.ReadAt); err != nil {
+		if err := rows.Scan(&entry.Fingerprint, &entry.Filename, &entry.PageCount, &entry.Progress.Page, &entry.Progress.ReadAt, &entry.DisplayPage); err != nil {
 			return nil, err
 		}
 		result = append(result, entry)
@@ -214,10 +251,15 @@ func (db *DB) ExchangeLANProgress(userID, hostedID int64, chapter LANChapter) (*
 		}
 		_, err = tx.Exec(`DELETE FROM lan_history WHERE user_id = ? AND fingerprint = ?`, userID, chapter.Fingerprint)
 	} else if latest != current {
-		_, err = tx.Exec(`INSERT INTO lan_history VALUES (?, ?, ?, ?, ?, ?)
+		_, err = tx.Exec(`INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, read_at, display_page)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, fingerprint) DO UPDATE SET filename = excluded.filename, page_count = excluded.page_count,
-			page = excluded.page, read_at = excluded.read_at`, userID, chapter.Fingerprint, chapter.Filename,
-			chapter.PageCount, latest.Page, latest.ReadAt.UTC())
+			page = excluded.page, read_at = excluded.read_at, display_page = excluded.display_page`, userID,
+			chapter.Fingerprint, chapter.Filename, chapter.PageCount, latest.Page, latest.ReadAt.UTC(), chapter.DisplayPage)
+	} else if current != nil && chapter.DisplayPage != nil && chapter.Progress != nil &&
+		current.Page == chapter.Progress.Page && current.ReadAt.Equal(chapter.Progress.ReadAt) {
+		_, err = tx.Exec(`UPDATE lan_history SET display_page = ? WHERE user_id = ? AND fingerprint = ? AND display_page IS NULL`,
+			chapter.DisplayPage, userID, chapter.Fingerprint)
 	}
 	if err != nil {
 		return nil, err

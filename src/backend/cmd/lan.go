@@ -134,6 +134,7 @@ func serveLAN(parent context.Context, options lanOptions, ready func(string)) er
 	}
 	defer listener.Close()
 	if remote != nil {
+		remote.OpenLANArchive = library.Open
 		defer remote.HTTP.CloseIdleConnections()
 	}
 

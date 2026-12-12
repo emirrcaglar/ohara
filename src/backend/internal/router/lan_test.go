@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +24,114 @@ import (
 	"ohara/src/internal/lansync"
 	"ohara/src/internal/scanner"
 )
+
+func TestLANNaturalOrderPreservesSavedPages(t *testing.T) {
+	dir := t.TempDir()
+	localDB, err := db.InitLAN(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { localDB.Close() })
+	if _, err := localDB.Exec(`INSERT INTO user (id, username, password_hash, is_approved) VALUES (1, 'reader', 'unused', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	filename := "Natural order.cbz"
+	file, err := os.Create(filepath.Join(dir, filename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	legacyHash := sha256.New()
+	for _, name := range []string{"1", "10", "2"} {
+		entry, err := writer.Create(name + ".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := []byte("\x89PNG\r\n\x1a\n" + name)
+		if _, err := entry.Write(page); err != nil {
+			t.Fatal(err)
+		}
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(page)))
+		legacyHash.Write(size[:])
+		legacyHash.Write(page)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := fmt.Sprintf("%x", legacyHash.Sum(nil))
+	id, err := localDB.InsertManga(filepath.Join("lan-library", fingerprint, filename), "Natural order", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localDB.UpsertMangaProgress(1, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	library, err := lanlibrary.New(localDB, nil, []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(library.Close)
+	if err := library.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lan := httptest.NewServer(SetupLANRoutes(localDB, nil, library))
+	t.Cleanup(lan.Close)
+	cookie := webSession(t, localDB, 1, "ohara_lan_session")
+	mangaURL := lan.URL + "/api/manga/" + strconv.FormatInt(id, 10)
+	for i, name := range []string{"1", "2", "10"} {
+		page := testRequest(t, lan.Client(), http.MethodGet, mangaURL+"/page/"+strconv.Itoa(i), cookie, "", 200)
+		if string(page) != "\x89PNG\r\n\x1a\n"+name {
+			t.Fatalf("display page %d returned %q", i, page)
+		}
+	}
+	resumeURL := lan.URL + "/api/lan/resume/" + fingerprint
+	resume := testRequest(t, lan.Client(), http.MethodGet, resumeURL, cookie, "", 200)
+	var position struct {
+		ID   int64
+		Page int
+	}
+	if err := json.Unmarshal(resume, &position); err != nil || position.ID != id || position.Page != 2 {
+		t.Fatalf("legacy resume returned %s (%v)", resume, err)
+	}
+	testRequest(t, lan.Client(), http.MethodPost, mangaURL+"/progress/1", cookie, "", 204)
+	assertLANPage(t, localDB, 1, id, 2)
+	catalog := testRequest(t, lan.Client(), http.MethodGet, lan.URL+"/api/manga", cookie, "", 200)
+	if !bytes.Contains(catalog, []byte(`"currentPage":1`)) {
+		t.Fatalf("expected display position in catalog: %s", catalog)
+	}
+	hostDB, err := db.Init(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hostDB.Close() })
+	admin, err := hostDB.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = previous })
+	host := httptest.NewTLSServer(SetupRoutes(hostDB, dir, nil))
+	t.Cleanup(host.Close)
+	session := webSession(t, hostDB, admin.ID, "session")
+	var token struct{ Token string }
+	if err := json.Unmarshal(testRequest(t, host.Client(), http.MethodPost, host.URL+"/api/lan/token", session, "", 200), &token); err != nil {
+		t.Fatal(err)
+	}
+	syncer := &lansync.Client{HTTP: host.Client(), Server: host.URL, Token: token.Token, OpenLANArchive: library.Open}
+	if err := syncer.Sync(context.Background(), localDB, 1); err != nil {
+		t.Fatal(err)
+	}
+	history, err := hostDB.LANHistory(admin.ID)
+	if err != nil || len(history) != 1 || history[0].Progress.Page != 2 ||
+		history[0].DisplayPage == nil || *history[0].DisplayPage != 1 {
+		t.Fatalf("history did not keep both page indices: %+v (%v)", history, err)
+	}
+}
 
 func TestLANReadingAndHostedProgress(t *testing.T) {
 	dir := t.TempDir()
@@ -170,6 +281,19 @@ func TestLANReadingAndHostedProgress(t *testing.T) {
 
 	testRequest(t, lan.Client(), http.MethodPost, pageURL+"/progress/1", localCookie, "", 204)
 	testRequest(t, lan.Client(), http.MethodPost, lan.URL+"/api/manga/"+strconv.FormatInt(localOnlyID, 10)+"/progress/2", localCookie, "", 204)
+	// A future update must neither advance the hosted copy nor block the
+	// valid PC-only update sent in the same batch.
+	if err := localDB.MergeMangaProgress(localUser.ID, localID, &db.ReadingProgress{
+		Page: 0, ReadAt: time.Now().UTC().Add(3 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.Sync(ctx, localDB, localUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertLANPage(t, hostDB, hostUser.ID, hostedID, 2)
+	assertLANPage(t, localDB, localUser.ID, localID, 0)
+	testRequest(t, lan.Client(), http.MethodPost, pageURL+"/progress/1", localCookie, "", 204)
 	if err := syncer.Sync(ctx, localDB, localUser.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +341,21 @@ func TestLANReadingAndHostedProgress(t *testing.T) {
 		t.Fatalf("history remained split after upload: %s", history)
 	}
 
-	if err := os.Remove(localPath); err != nil {
+	renamed := filepath.Join(shared, "New title c007.CBZ")
+	if err := os.Rename(localPath, renamed); err != nil {
+		t.Fatal(err)
+	}
+	if err := library.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	item, err := localDB.GetMangaByID(localID)
+	if err != nil || item == nil || filepath.Base(item.Path) != "New title c007.CBZ" ||
+		item.Title != "New title c007" || item.SeriesTitle != "New title" {
+		t.Fatalf("rename did not update metadata in place: %+v (%v)", item, err)
+	}
+	assertLANPage(t, localDB, localUser.ID, localID, 1)
+	testRequest(t, lan.Client(), http.MethodGet, pageURL+"/page/1", localCookie, "", 200)
+	if err := os.Remove(renamed); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(shared, "Example v01 c002.cbz")); err != nil {
