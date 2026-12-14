@@ -137,6 +137,8 @@ Change this password immediately after logging in.
 
 ## Development
 
+See the [reader performance suite](perf/README.md) for setup, baseline measurements and revision comparisons.
+
 ### Requirements
 
 - Go `1.24.4` or newer compatible `1.24.x`
