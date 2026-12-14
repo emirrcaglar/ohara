@@ -1,0 +1,198 @@
+{
+  "commit": "409d432686ec6ddb0238c6bfaadbb75697b6a992",
+  "iterations": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "network": {
+    "LAN": {
+      "qdisc": "qdisc netem 8001: root refcnt 2 limit 1000 delay 2.5ms rate 100Mbit seed 827\n",
+      "stats": "qdisc netem 8001: root refcnt 2 limit 1000 delay 2.5ms rate 100Mbit seed 827\n Sent 54369273 bytes 51514 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 396b 6p requeues 0\n"
+    }
+  },
+  "runs": [
+    {
+      "observations": [
+        {
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/assets/index-BEDucHnx-perf.css",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        },
+        {
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css",
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "paged",
+      "cache": "cold"
+    },
+    {
+      "observations": [
+        {
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/assets/index-BEDucHnx-perf.css",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        },
+        {
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css",
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "paged",
+      "cache": "warm"
+    },
+    {
+      "observations": [
+        {
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/assets/index-BEDucHnx-perf.css",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        },
+        {
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css",
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "scroll",
+      "cache": "cold"
+    },
+    {
+      "observations": [
+        {
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/assets/index-BEDucHnx-perf.css",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        },
+        {
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 1,
+          "failedStylesheets": [
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css",
+            "/css2",
+            "/css2",
+            "/assets/index-BEDucHnx-perf.css"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "scroll",
+      "cache": "warm"
+    }
+  ],
+  "browser": "159.0.8154.59",
+  "kernel": "6.18.33.2-microsoft-standard-WSL2"
+}

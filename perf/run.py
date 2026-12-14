@@ -143,7 +143,7 @@ def journey(context, base, scroll, proc):
     }
 
 
-def profile(browser, work, name, data, save):
+def profile(browser, work, name, data, save, measure=journey):
     wsl = ["wsl.exe", "-d", "Ubuntu", "--"]
     uid = output(*wsl, "id", "-u")
     command = [
@@ -184,7 +184,7 @@ def profile(browser, work, name, data, save):
                     try:
                         for cache in ("cold", "warm"):
                             print(name, i, scroll, cache, flush=True)
-                            row = journey(context, base, scroll, proc)
+                            row = measure(context, base, scroll, proc)
                             row.update(
                                 profile=name,
                                 iteration=i,

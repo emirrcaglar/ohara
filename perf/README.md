@@ -29,6 +29,10 @@ python -B perf/report.py tmp/candidate --compare perf/baseline/raw.json
 
 The second command regenerates the candidate Markdown with matched median differences. It requires identical fixtures, viewport, network definitions and journey configuration. Check the environment, source status and matched cells before attributing differences to code. Rerun noisy changes. For a quick smoke test append `--profiles Localhost --iterations 1` to the run command. Increase iterations for tail analysis. At three iterations each cell contains only 18 sequential inputs and three chapter transitions.
 
+## Reproduce the font failure experiment
+
+After the first benchmark run, execute `tmp/reader-perf-env/Scripts/python.exe -B perf/font_probe.py` from the repository root. See `tmp/font-probe.json` for the new observations and [the saved diagnostic](baseline/font-probe.json) for the original observations. The probe uses the same LAN setup and runs four combinations of stylesheet availability in each of four browser passes. Playwright answers Google Fonts CSS requests locally with either an empty successful stylesheet or a simulated DNS failure. It records asset errors and recovery navigations. Routing changes browser cache behavior, so use this probe only to identify the trigger. The cold and warm labels indicate pass order here. The probe checks the original CSS import pattern and needs updating if the font declaration changes.
+
 ## What runs
 
 - The runner copies the backend module sources to a temporary build tree, builds Vite directly into the copied embed directory, and cross-compiles the Go fixture host and benchmark for Linux. It uses the normal authenticated router, SQLite, archive reader and SPA. No server CLI, scanner, LAN-specific library, upload pipeline, TLS or reverse proxy is involved. The LAN label describes the network.
