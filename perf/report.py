@@ -109,6 +109,35 @@ def journey_summary(rows):
     ]
 
 
+def burst_summary(rows):
+    bursts = []
+    final_wait = []
+    ready = 0
+    avatar_overlap = 0
+    for row in rows:
+        event = next(e for e in row["events"] if e["kind"] == "rapid")
+        bursts.append(event["ms"])
+        final_wait.append(event["lastInputMs"])
+        target = f"/api/manga/{event['chapter']}/page/{event['n']}"
+        ready += any(
+            path == target and body > 0 and end <= event["start"]
+            for path, _, _, end, _, body in row["resources"]
+        )
+        avatar_overlap += any(
+            path.startswith("/assets/pfp-") and size > 0 and start < event["start"] < end
+            for path, start, _, end, size, _ in row["resources"]
+        )
+    return [
+        str(len(rows)),
+        spread(bursts),
+        f"{median(bursts):.1f}",
+        f"{max(bursts):.1f}",
+        spread(final_wait),
+        str(ready),
+        str(avatar_overlap),
+    ]
+
+
 def report(directory, previous=None):
     d = json.loads((directory / "raw.json").read_text(encoding="utf8"))
     groups = group(d)
@@ -273,6 +302,18 @@ def report(directory, previous=None):
             "|Profile|Run|Journeys|Journey s|First ms|Turn ms|Burst ms|Switch ms|Stalls|KiB|",
             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
+        burst_lines = [
+            "",
+            "## Rapid navigation",
+            "",
+            "Burst includes input spacing. Final wait starts after the last advance. "
+            "Times are in ms with sample SD. Ready counts journeys where the destination "
+            "response finished before the burst. Avatar active counts transfers in progress "
+            "when the burst began. Neither count measures image presentation.",
+            "",
+            "|Profile|Run|Bursts|Mean ± SD|Median|Worst|Final wait ± SD|Ready|Avatar active|",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
         for name in d["profiles"]:
             keys = [k for k in groups if k in ref and k[0] == name]
             if not keys:
@@ -280,6 +321,8 @@ def report(directory, previous=None):
             for label, source in (("Previous", ref), ("Current", groups)):
                 rows = [r for k in keys for r in source[k]]
                 lines.append(f"|{name}|{label}|{len(rows)}|" + "|".join(journey_summary(rows)) + "|")
+                burst_lines.append(f"|{name}|{label}|" + "|".join(burst_summary(rows)) + "|")
+        lines += burst_lines
         lines += [
             "",
             "## Median change in ms versus " + old["commit"],

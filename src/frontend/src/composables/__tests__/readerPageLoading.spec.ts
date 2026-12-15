@@ -18,10 +18,14 @@ function reader(initial = 0) {
   return { current, scroll, ready, wrapper, onReaderIdle }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 it('opens the existing window only after the visible scroll image settles', async () => {
-  const { scroll, ready, wrapper, onReaderIdle } = reader()
+  vi.useFakeTimers()
+  const { scroll, ready, current, wrapper, onReaderIdle } = reader()
   scroll.value = ready.value = true
   await nextTick()
   const { scrollStarted, finishScrollPage } = wrapper.vm
@@ -31,6 +35,13 @@ it('opens the existing window only after the visible scroll image settles', asyn
   for (const page of [2, 3, 4, 5]) finishScrollPage(page)
   expect(onReaderIdle).not.toHaveBeenCalled()
   finishScrollPage(1)
+  vi.advanceTimersByTime(100)
+  current.value++
+  await nextTick()
+  vi.advanceTimersByTime(500)
+  expect(onReaderIdle).not.toHaveBeenCalled()
+  finishScrollPage(6)
+  vi.advanceTimersByTime(500)
   expect(onReaderIdle).toHaveBeenCalledOnce()
   wrapper.unmount()
 })

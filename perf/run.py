@@ -118,6 +118,13 @@ def journey(context, base, scroll, proc):
     page.wait_for_selector('img[alt="Page 1"]', state="attached", timeout=90000)
     offset = page.evaluate("performance.timeOrigin - Number(sessionStorage.benchOrigin)")
     events = page.evaluate((HERE / "reader.js").read_text(), dict(CONFIG, scroll=scroll))
+    # Count the deferred avatar in traffic even if it starts after page transfers drain.
+    # All presentation timings have already been captured.
+    page.wait_for_function(
+        """() => [...document.images].some(img =>
+          img.alt === 'User avatar' && img.complete && img.naturalWidth > 0)""",
+        timeout=120000,
+    )
     page.wait_for_timeout(650)
     deadline = time.monotonic() + 120
     while any(

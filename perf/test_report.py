@@ -5,10 +5,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from report import group, quantile, report, traffic, values
+from report import burst_summary, group, quantile, report, traffic, values
 
 
 class Metrics(unittest.TestCase):
+    def test_burst_counts_completed_destination_and_overlapping_avatar(self):
+        event = dict(kind="rapid", chapter=1, n=9, start=100, ms=162, lastInputMs=42)
+        row = dict(events=[event], resources=[
+            ["/api/manga/1/page/9", 0, 5, 95, 123, 100],
+            ["/assets/pfp-1.png", 1, 3, 115, 500, 450],
+        ])
+        self.assertEqual(burst_summary([row]), ["1", "162.0", "162.0", "162.0", "42.0", "1", "1"])
+        row["resources"][0][-1] = 0
+        row["resources"][1][1] = 110
+        self.assertEqual(burst_summary([row])[-2:], ["0", "0"])
+
     def test_percentiles(self):
         turns = list(reversed(range(1, 101)))
         self.assertEqual([quantile(turns, q) for q in (0.5, 0.95, 0.99)], [50, 95, 99])

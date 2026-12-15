@@ -4,6 +4,7 @@ const PREFETCH_AHEAD = 5
 const PREFETCH_BEHIND = 5
 const VISIBLE_PENDING_LIMIT = 3
 const VISIBLE_READY_LIMIT = 5
+const READER_IDLE_MS = 500
 
 interface BufferedPage {
   url: string
@@ -20,6 +21,7 @@ export function useReaderPageLoading(
   getPageUrl: (page: number) => string,
 ) {
   const onReaderIdle = inject<() => void>('onReaderIdle')
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
   const showPageSkeleton = ref(false)
   const isMobile = ref(window.innerWidth < 768)
   const bufferedPages = shallowReactive(new Map<number, BufferedPage>())
@@ -84,6 +86,7 @@ export function useReaderPageLoading(
   }
 
   function updatePrefetchWindow() {
+    clearTimeout(idleTimer)
     for (const [page, buffered] of bufferedPages) {
       if (
         scrollReading.value ||
@@ -120,7 +123,8 @@ export function useReaderPageLoading(
         pending++
       }
     }
-    if (!pending) onReaderIdle?.()
+    // A drained queue between two quick turns is not yet a reading pause.
+    if (!pending && onReaderIdle) idleTimer = setTimeout(onReaderIdle, READER_IDLE_MS)
   }
 
   function getPageSrc(page: number) {
@@ -145,6 +149,7 @@ export function useReaderPageLoading(
 
   function cleanup() {
     clearTimeout(skeletonTimer)
+    clearTimeout(idleTimer)
     scrollStarted.clear()
     scrollPending.clear()
     for (const [page, buffered] of bufferedPages) releasePage(page, buffered)
