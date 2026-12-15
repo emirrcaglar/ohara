@@ -27,13 +27,34 @@ def check(context, base, scroll, proc):
         "reader.scrollReadingForManga": str(scroll).lower(),
     }
     page.route("**/api/preferences", lambda route: route.fulfill(json={"preferences": preferences}))
-    page.goto(url)
+    # Keep a neighbor outstanding. The avatar should wait unless requested.
+    pending = []
+    page.route("**/api/manga/1/page/3?*", pending.append)
+    page.goto(url, wait_until="domcontentloaded")
     loaded(page, 5)
+    assert len(pending) == 1
+    avatar = page.locator('img[alt="User avatar"]')
+    assert avatar.count() == 0
+    if not scroll:
+        page.locator("aside a").first.focus()
+        avatar.wait_for(state="attached")
+    pending.pop().continue_()
+    avatar.wait_for(state="attached")
     if scroll:
         page.locator('[data-page="5"]').evaluate("el => el.scrollIntoView()")
     else:
         page.keyboard.press("ArrowLeft")
     loaded(page, 6)
+    # Reverse direction after a burst, with a nonzero starting page.
+    previous = 5
+    for target in (6, 7, 8, 7):
+        if scroll:
+            page.locator(f'[data-page="{target}"]').evaluate("el => el.scrollIntoView()")
+        else:
+            page.keyboard.press("ArrowLeft" if target > previous else "ArrowRight")
+        previous = target
+        page.wait_for_timeout(60)
+    loaded(page, 8)
     page.close()
 
     page = context.new_page()

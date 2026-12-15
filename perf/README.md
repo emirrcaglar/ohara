@@ -10,6 +10,15 @@ The default creates a new timestamped directory under `tmp`, prints its location
 
 See the [reader update results](reader-update/findings.md) for the first comparison, including the slower rapid jumps on constrained connections.
 
+See the [rapid navigation follow-up](rapid-navigation/findings.md) for the next comparison. A burst advances three pages at 60 ms intervals. Burst time includes both intervals. Final wait measures from the last input to the visible destination. The comparison also counts destination responses completed before the first input and overlapping avatar transfers.
+
+To regenerate the two rapid navigation reports from saved data, run
+
+```powershell
+python -B perf/report.py perf/rapid-navigation/immediate --compare perf/reader-update/raw.json
+python -B perf/report.py perf/rapid-navigation/final --compare perf/reader-update/raw.json
+```
+
 ## One-time setup
 
 Use a trusted checkout. The harness invokes a short privileged network setup in the WSL distribution named Ubuntu. It needs WSL2 with localhost forwarding, a non-root default account, Linux Python 3.12+ with os.unshare, iproute2 with netem seed support, ethtool and kernel netem support. The baseline used Python 3.14 in Ubuntu. On Windows install Python 3.14, Git, Node 24, Go 1.24.4 or newer and Google Chrome stable. The host needs access to the dependency registries for initial installs.
@@ -40,7 +49,7 @@ tmp/reader-perf-env/Scripts/python.exe -B perf/reader_checks.py
 .\perf\benchmark.ps1 --profiles "Poor connection" --iterations 1 --dwell-ms 3000
 ```
 
-The functional checks exercise a resumed page, right-to-left navigation, a narrow scroll viewport, failed and unresponsive preferences, and one missing JavaScript bundle. They intercept requests and are excluded from timings. The second command changes the pause between sequential inputs and before each burst and chapter switch. The burst interval remains 60 ms. Compare only like-for-like dwell times when testing code revisions.
+The functional checks exercise a resumed page, right-to-left navigation, a narrow scroll viewport, a burst followed by a reversal, sidebar focus while a page transfer is held, failed and unresponsive preferences, and one missing JavaScript bundle. They intercept requests and are excluded from timings. The second command changes the pause between sequential inputs and before each burst and chapter switch. The burst interval remains 60 ms. Compare only like-for-like dwell times when testing code revisions.
 
 ## Reproduce the font failure experiment
 
@@ -56,7 +65,7 @@ After the first benchmark run, execute `tmp/reader-perf-env/Scripts/python.exe -
 - External DNS resolution is disabled in the test browser to exclude internet traffic. Google Fonts are unavailable. A failed CSS import can trigger Ohara's stale-bundle recovery. The harness retains that behavior and accounts for time across documents. Only same-origin requests enter the HTTP ledger. Check `reloadMs` and paths containing `__ohara_reload` before comparing to a deployment with reachable fonts.
 - The script navigates directly to the authenticated first page, advances six times with 250 ms dwell, sends three more advances 60 ms apart without waiting for intermediate images, then switches to the second chapter. It dispatches ArrowRight or scrolls the actual page container into view. Chapter changes use the next button or four wheel events at the bottom. Burst time includes input spacing. The final-input delay is also stored. This scripted pace stresses loading and excludes device input latency.
 - Timing starts at navigation or synthetic input. The visible target must be the expected chapter and page, hit-testable, loaded and decoded. The main latency includes two animation frames as a conservative presentation proxy. Element Timing independently records Chrome's image rendering timestamps where available. Offscreen scroll images may render before navigation, so their original paint is unsuitable for turn latency. Neither measure includes physical display response. The observer adds only the elementtiming attribute in the test tab.
-- CPU is the change in Go process user plus system CPU time from Linux /proc, in clock ticks converted to ms. RSS is sampled at journey boundaries, not a peak. These include background page transfers through a minimum 650 ms settling period and exclude the relay and browser. Requests canceled by Chrome may have partial or unreported bytes. Repeated URLs are candidates for investigation, not proof of wasted work.
+- CPU is the change in Go process user plus system CPU time from Linux /proc, in clock ticks converted to ms. RSS is sampled at journey boundaries, not a peak. These include background page transfers through a minimum 650 ms settling period and exclude the relay and browser. From commit `60724ca`, the harness also waits for the deferred sidebar avatar before settling, after all reading timestamps are recorded. This can increase total run time. Requests canceled by Chrome may have partial or unreported bytes. Repeated URLs are candidates for investigation, not proof of wasted work.
 
 ## Raw format
 
