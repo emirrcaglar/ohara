@@ -10,7 +10,9 @@ export interface PreferenceResponse {
 }
 
 export async function fetchPreferences(): Promise<PreferencesResponse> {
-  return fetchJson<PreferencesResponse>(`${API_BASE}/preferences`)
+  return fetchJson<PreferencesResponse>(`${API_BASE}/preferences`, {
+    signal: AbortSignal.timeout(5000),
+  })
 }
 
 export async function savePreference(key: string, value: string): Promise<PreferenceResponse> {

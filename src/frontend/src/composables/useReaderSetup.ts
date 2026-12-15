@@ -1,6 +1,5 @@
 import { ref, computed, onMounted, onBeforeUnmount, type Ref } from 'vue'
 import type { Router } from 'vue-router'
-import { usePreferencesStore } from '../stores/preferences'
 import { usePageNavigation } from './usePageNavigation'
 import { useReaderPageLoading } from './useReaderPageLoading'
 import { useZoomAndPan } from './useZoomAndPan'
@@ -12,13 +11,12 @@ interface ReaderSetupOptions {
   initialPage: number
   rightToLeftSwipe: Ref<boolean>
   scrollReadingForManga: Ref<boolean>
+  modeReady: Ref<boolean>
   router: Router
   getPageUrl: (page: number) => string
 }
 
 export function useReaderSetup(options: ReaderSetupOptions) {
-  const preferencesStore = usePreferencesStore()
-
   const readerRef = ref<HTMLElement | null>(null)
   const viewportWidth = ref(0)
   const chromeVisible = ref(false)
@@ -49,13 +47,15 @@ export function useReaderSetup(options: ReaderSetupOptions) {
     currentPage,
     options.totalPages,
     options.scrollReadingForManga,
+    options.modeReady,
     options.getPageUrl,
   )
 
   const {
     getPageSrc,
     getMobilePageSrc,
-    isPageInPrefetchWindow,
+    scrollStarted,
+    finishScrollPage,
     showPageSkeleton,
     onMainImageLoaded,
   } = pageLoading
@@ -137,10 +137,6 @@ export function useReaderSetup(options: ReaderSetupOptions) {
   }
 
   onMounted(() => {
-    if (!preferencesStore.hasLoaded) {
-      void preferencesStore.loadPreferences()
-    }
-
     window.addEventListener('keydown', handleKeydown)
     window.addEventListener('resize', updateViewportWidth)
     window.addEventListener('orientationchange', updateViewportWidth)
@@ -173,7 +169,8 @@ export function useReaderSetup(options: ReaderSetupOptions) {
     goVisualRight,
     getPageSrc,
     getMobilePageSrc,
-    isPageInPrefetchWindow,
+    scrollStarted,
+    finishScrollPage,
     showPageSkeleton,
     onMainImageLoaded,
     scale,

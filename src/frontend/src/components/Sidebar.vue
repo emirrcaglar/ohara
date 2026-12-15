@@ -10,7 +10,7 @@ defineOptions({
   name: 'AppSidebar',
 })
 
-const props = defineProps<{ open?: boolean }>()
+const props = defineProps<{ open?: boolean; avatarReady: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const route = useRoute()
@@ -87,7 +87,8 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
         class="w-10 h-10 bg-surface-container-highest flex items-center justify-center shrink-0 overflow-hidden"
       >
         <img
-          v-if="userPfpUrl"
+          v-if="(avatarReady || open) && authStore.user && userPfpUrl"
+          fetchpriority="low"
           :src="userPfpUrl"
           class="w-full h-full object-cover grayscale brightness-75 contrast-125 transition-[filter] duration-150 group-hover:grayscale-0 group-hover:brightness-100"
           alt="User avatar"

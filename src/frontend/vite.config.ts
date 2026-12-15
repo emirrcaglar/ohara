@@ -1,13 +1,25 @@
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
 import path from 'path'
 import { defineConfig, loadEnv } from 'vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '')
   const buildId = process.env.OHARA_BUILD_ID || Date.now().toString(36)
+  const icon = readFileSync(path.resolve(__dirname, 'public/favicon.ico')).toString('base64')
   return {
-    plugins: [vue(), tailwindcss()],
+    plugins: [
+      vue(),
+      tailwindcss(),
+      {
+        // Chrome otherwise requests the icon again on each reader URL change.
+        name: 'inline-favicon',
+        transformIndexHtml: () => [
+          { tag: 'link', attrs: { rel: 'icon', href: `data:image/x-icon;base64,${icon}` } },
+        ],
+      },
+    ],
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },

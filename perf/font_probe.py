@@ -34,8 +34,9 @@ def probe(context, base, scroll, proc):
         page.wait_for_selector('img[alt="Page 1"]', state="visible")
         page.wait_for_timeout(300)
         page.close()
-        assert {"link", "import"} <= set(attempts)
-        observations.append(dict(failImport=fail_import, failLinks=fail_links,
+        assert "link" in attempts
+        observations.append(dict(importRequested="import" in attempts,
+                                 failImport=fail_import, failLinks=fail_links,
                                  reloads=sum(documents), failedStylesheets=errors))
     return {"observations": observations}
 

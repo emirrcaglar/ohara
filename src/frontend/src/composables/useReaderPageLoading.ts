@@ -2,6 +2,7 @@ import { onBeforeUnmount, onMounted, ref, shallowReactive, watch, type Ref } fro
 
 const PREFETCH_AHEAD = 5
 const PREFETCH_BEHIND = 5
+const TRANSFER_LIMIT = 3
 
 interface BufferedPage {
   url: string
@@ -14,11 +15,16 @@ export function useReaderPageLoading(
   currentPage: Ref<number>,
   totalPages: Ref<number>,
   scrollReading: Ref<boolean>,
+  modeReady: Ref<boolean>,
   getPageUrl: (page: number) => string,
 ) {
   const showPageSkeleton = ref(false)
   const isMobile = ref(window.innerWidth < 768)
   const bufferedPages = shallowReactive(new Map<number, BufferedPage>())
+  // Scroll images keep their native src once assigned. Only track which elements
+  // have started and which are still consuming a transfer slot.
+  const scrollStarted = shallowReactive(new Set<number>())
+  const scrollPending = new Set<number>()
   const loadedSources = new Set<string>()
   let skeletonTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -37,6 +43,13 @@ export function useReaderPageLoading(
   }
 
   async function loadPage(page: number) {
+    if (scrollReading.value) {
+      if (!scrollStarted.has(page)) {
+        scrollPending.add(page)
+        scrollStarted.add(page)
+      }
+      return
+    }
     if (bufferedPages.has(page)) return
 
     const buffered: BufferedPage = { url: getPageUrl(page), controller: new AbortController() }
@@ -61,6 +74,11 @@ export function useReaderPageLoading(
       // Preserve normal image loading/error behavior if buffering fails.
       bufferedPages.set(page, { ...buffered, src: buffered.url })
     }
+    updatePrefetchWindow()
+  }
+
+  function finishScrollPage(page: number) {
+    if (scrollPending.delete(page)) updatePrefetchWindow()
   }
 
   function updatePrefetchWindow() {
@@ -73,16 +91,26 @@ export function useReaderPageLoading(
         releasePage(page, buffered)
       }
     }
-    // Scroll mode keeps its image elements mounted and eagerly loads this same
-    // window, so it can reuse those elements without a second set of requests.
-    if (scrollReading.value || !isPageInPrefetchWindow(currentPage.value)) return
+    if (!scrollReading.value) {
+      scrollPending.clear()
+      scrollStarted.clear()
+    }
+    if (!modeReady.value || !isPageInPrefetchWindow(currentPage.value)) return
 
+    // Always admit the visible page, even on a jump with a full window.
+    // Reuse an in-flight transfer and limit how many neighbors can compete.
     void loadPage(currentPage.value)
+    let pending = scrollReading.value
+      ? scrollPending.size
+      : Array.from(bufferedPages.values()).filter((entry) => !entry.src).length
     for (let offset = 1; offset <= Math.max(PREFETCH_AHEAD, PREFETCH_BEHIND); offset++) {
-      const ahead = currentPage.value + offset
-      const behind = currentPage.value - offset
-      if (isPageInPrefetchWindow(ahead)) void loadPage(ahead)
-      if (isPageInPrefetchWindow(behind)) void loadPage(behind)
+      for (const page of [currentPage.value + offset, currentPage.value - offset]) {
+        if (pending >= TRANSFER_LIMIT) return
+        if (!isPageInPrefetchWindow(page)) continue
+        if (scrollReading.value ? scrollStarted.has(page) : bufferedPages.has(page)) continue
+        void loadPage(page)
+        pending++
+      }
     }
   }
 
@@ -108,6 +136,8 @@ export function useReaderPageLoading(
 
   function cleanup() {
     clearTimeout(skeletonTimer)
+    scrollStarted.clear()
+    scrollPending.clear()
     for (const [page, buffered] of bufferedPages) releasePage(page, buffered)
   }
 
@@ -131,7 +161,7 @@ export function useReaderPageLoading(
   )
 
   watch(
-    [currentPage, totalPages, scrollReading, () => getPageUrl(currentPage.value)],
+    [currentPage, totalPages, scrollReading, modeReady, () => getPageUrl(currentPage.value)],
     updatePrefetchWindow,
     { immediate: true },
   )
@@ -145,7 +175,8 @@ export function useReaderPageLoading(
   return {
     getPageSrc,
     getMobilePageSrc,
-    isPageInPrefetchWindow,
+    scrollStarted,
+    finishScrollPage,
     onMainImageLoaded,
     showPageSkeleton,
     cleanup,

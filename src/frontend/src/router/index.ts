@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { usePreferencesStore } from '../stores/preferences'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -56,7 +57,7 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   const authStore = useAuthStore()
 
   if (authStore.isInitializing) {
@@ -74,6 +75,12 @@ router.beforeEach(async (to) => {
 
   if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
     return '/'
+  }
+
+  // Resolve the mode alongside the reader chunk. Query-only turns reuse the same reader.
+  if (to.path === '/reader' && from.path !== '/reader') {
+    const preferences = usePreferencesStore()
+    if (!preferences.hasLoaded) void preferences.loadPreferences()
   }
 
   if ((to.path === '/login' || to.path === '/register') && authStore.isAuthenticated) {

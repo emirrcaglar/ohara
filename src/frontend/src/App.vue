@@ -15,6 +15,23 @@ watch(
 )
 const sidebarOpen = ref(false)
 const route = useRoute()
+// On direct reader entry, give the first image a head start over the avatar.
+const avatarReady = ref(false)
+function onContentImage(event: Event) {
+  if (avatarReady.value) return
+  const image = event.target
+  if (image instanceof HTMLImageElement && image.getAttribute('fetchpriority') === 'high') {
+    avatarReady.value = true
+  }
+}
+
+watch(
+  () => route.matched,
+  (matched) => {
+    if (matched.length && route.path !== '/reader') avatarReady.value = true
+  },
+  { immediate: true },
+)
 
 const VIEWPORT_LOCKED =
   'width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no'
@@ -48,12 +65,16 @@ watch(
         @click="sidebarOpen = false"
       ></div>
 
-      <Sidebar :open="sidebarOpen" @close="sidebarOpen = false" />
+      <Sidebar :open="sidebarOpen" :avatar-ready="avatarReady" @close="sidebarOpen = false" />
 
       <main class="md:ml-64 flex h-dvh flex-col bg-surface">
         <TopBar @toggleSidebar="sidebarOpen = !sidebarOpen" />
 
-        <div class="flex-1 min-h-0 flex flex-col overflow-clip">
+        <div
+          class="flex-1 min-h-0 flex flex-col overflow-clip"
+          @load.capture="onContentImage"
+          @error.capture="onContentImage"
+        >
           <RouterView :key="route.path === '/reader' ? String(route.query.manga) : undefined" />
         </div>
       </main>

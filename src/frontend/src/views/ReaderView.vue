@@ -16,7 +16,9 @@ import { useReaderScrollPages } from '../composables/useReaderScrollPages'
 const route = useRoute()
 const router = useRouter()
 const preferencesStore = usePreferencesStore()
-const { hasLoaded, rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
+const { rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
+// A failed preference request leaves the default paged reader usable.
+const modeReady = computed(() => preferencesStore.hasLoaded || !preferencesStore.isLoading)
 
 const mangaId = computed(() => Number(route.query.manga))
 const totalPages = ref(Number(route.query.total) || 0)
@@ -40,7 +42,8 @@ const {
   commitPage,
   getPageSrc,
   getMobilePageSrc,
-  isPageInPrefetchWindow,
+  scrollStarted,
+  finishScrollPage,
   showPageSkeleton,
   onMainImageLoaded,
   currentImageStyle,
@@ -56,6 +59,7 @@ const {
   totalPages,
   initialPage: Number(route.query.page) || 0,
   rightToLeftSwipe: rightToLeftSwipeForManga,
+  modeReady,
   scrollReadingForManga,
   router,
   getPageUrl,
@@ -262,7 +266,7 @@ function handlePagedWheel(event: WheelEvent) {
         @mouseleave="onScrollPageMouseLeave(mobilePage.page)"
       >
         <img
-          :src="mobilePage.src"
+          :src="scrollStarted.has(mobilePage.page) ? mobilePage.src : undefined"
           :alt="`Page ${mobilePage.page + 1}`"
           class="min-h-0 w-full max-w-full object-contain select-none transition-transform duration-150 md:h-auto md:max-h-dvh md:w-auto md:cursor-zoom-in"
           :class="[
@@ -274,14 +278,14 @@ function handlePagedWheel(event: WheelEvent) {
                 : '',
           ]"
           :style="getDesktopImageStyle(mobilePage.page)"
-          :loading="isPageInPrefetchWindow(mobilePage.page) ? 'eager' : 'lazy'"
           :fetchpriority="mobilePage.page === currentPage ? 'high' : 'low'"
           decoding="async"
           draggable="false"
           @mouseenter="handleScrollPageImageEnter(mobilePage.page, $event)"
           @click="toggleDesktopZoom(mobilePage.page, $event)"
           @mousemove="updateZoomOriginForPage(mobilePage.page, $event)"
-          @load="onMainImageLoaded(mobilePage.page)"
+          @load="finishScrollPage(mobilePage.page)"
+          @error="finishScrollPage(mobilePage.page)"
         />
       </div>
 
@@ -341,7 +345,7 @@ function handlePagedWheel(event: WheelEvent) {
 
     <nav
       aria-label="Reader navigation"
-      v-if="hasLoaded && !scrollReadingForManga"
+      v-if="modeReady && !scrollReadingForManga"
       class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 z-50 flex items-center gap-1.5 md:bottom-auto md:left-auto md:right-6 md:top-[calc(5rem+env(safe-area-inset-top))] md:z-60 md:grid md:grid-cols-[auto_auto_3.625rem]"
     >
       <button
