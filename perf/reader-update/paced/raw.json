@@ -1,0 +1,3745 @@
+{
+ "commit": "39d93f5dc9fd7fb8aac6c6a2d887299a3a541c7b",
+ "dirty": "",
+ "started": "2026-12-15T00:18:28.858027+00:00",
+ "host": "Windows-11-10.0.26300-SP0",
+ "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
+ "threads": 12,
+ "ram": 16963067904,
+ "go": "go version go1.27.3 windows/amd64",
+ "node": "v24.22.1",
+ "python": "3.14.7",
+ "packages": {
+  "playwright": "1.66.0",
+  "Pillow": "13.0.0"
+ },
+ "viewport": {
+  "width": 1280,
+  "height": 900
+ },
+ "config": {
+  "pages": 10,
+  "dwell": 3000,
+  "interval": 60
+ },
+ "profiles": {
+  "Localhost": [
+   0,
+   0,
+   0
+  ],
+  "LAN": [
+   5,
+   100,
+   0
+  ],
+  "Remote broadband": [
+   50,
+   50,
+   0
+  ],
+  "Mobile": [
+   100,
+   10,
+   0.5
+  ],
+  "Poor connection": [
+   200,
+   2,
+   2
+  ]
+ },
+ "iterations": 1,
+ "network": {
+  "Poor connection": {
+   "qdisc": "qdisc netem 800d: root refcnt 2 limit 1000 delay 100ms loss 2% rate 2Mbit seed 827\n",
+   "stats": "qdisc netem 800d: root refcnt 2 limit 1000 delay 100ms loss 2% rate 2Mbit seed 827\n Sent 18718904 bytes 19838 pkt (dropped 311, overlimits 0 requeues 0) \n backlog 396b 6p requeues 0\n"
+  }
+ },
+ "runs": [
+  {
+   "events": [
+    {
+     "kind": "first",
+     "chapter": 1,
+     "n": 0,
+     "start": 0,
+     "ready": 6400.800000000745,
+     "decoded": 6418.9000000003725,
+     "end": 6432.300000000745,
+     "ms": 6432.300000000745
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 1,
+     "start": 9445.700000001118,
+     "ready": 9453.099999999627,
+     "decoded": 9472.700000001118,
+     "end": 9482.099999999627,
+     "ms": 36.399999998509884
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 2,
+     "start": 12488.099999999627,
+     "ready": 12500.300000000745,
+     "decoded": 12506.400000000373,
+     "end": 12532.200000001118,
+     "ms": 44.100000001490116
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 3,
+     "start": 15542.300000000745,
+     "ready": 15566.099999999627,
+     "decoded": 15579,
+     "end": 15598.900000000373,
+     "ms": 56.59999999962747
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 4,
+     "start": 18607.900000000373,
+     "ready": 18616.900000000373,
+     "decoded": 18622.599999999627,
+     "end": 18649,
+     "ms": 41.09999999962747
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 5,
+     "start": 21658.5,
+     "ready": 21661.700000001118,
+     "decoded": 21677.300000000745,
+     "end": 21699,
+     "ms": 40.5
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 6,
+     "start": 24706.900000000373,
+     "ready": 24711.099999999627,
+     "decoded": 24726.700000001118,
+     "end": 24749.200000001118,
+     "ms": 42.30000000074506
+    },
+    {
+     "kind": "rapid",
+     "chapter": 1,
+     "n": 9,
+     "start": 27755.900000000373,
+     "ready": 27883.5,
+     "decoded": 27897.700000001118,
+     "end": 27916.200000001118,
+     "ms": 160.30000000074506,
+     "lastInputMs": 36
+    },
+    {
+     "kind": "switch",
+     "chapter": 2,
+     "n": 0,
+     "start": 30928.700000001118,
+     "ready": 35900.40000000037,
+     "decoded": 35907.20000000112,
+     "end": 35932.90000000037,
+     "ms": 5004.199999999255
+    }
+   ],
+   "requests": [
+    {
+     "path": "/reader?manga=1&page=0&total=10",
+     "method": "GET",
+     "start": 8599.016769,
+     "bytes": 24212,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8599.442947,
+     "end": 8599.671296
+    },
+    {
+     "path": "/assets/index-DHYGeCG1-perf.js",
+     "method": "GET",
+     "start": 8599.676645,
+     "bytes": 85277,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8600.519605,
+     "end": 8600.517071
+    },
+    {
+     "path": "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     "method": "GET",
+     "start": 8599.677489,
+     "bytes": 65140,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8601.74482,
+     "end": 8601.742792
+    },
+    {
+     "path": "/assets/index-BtqEF4yN-perf.css",
+     "method": "GET",
+     "start": 8599.677675,
+     "bytes": 89973,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8600.174512,
+     "end": 8600.9376
+    },
+    {
+     "path": "/api/auth/me",
+     "method": "GET",
+     "start": 8601.817733,
+     "bytes": 189,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.026511,
+     "end": 8602.026063
+    },
+    {
+     "path": "/api/preferences",
+     "method": "GET",
+     "start": 8602.038287,
+     "bytes": 165,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.245985,
+     "end": 8602.245317
+    },
+    {
+     "path": "/assets/ReaderView-n3prpcRR-perf.js",
+     "method": "GET",
+     "start": 8602.041278,
+     "bytes": 26431,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.359975,
+     "end": 8602.359095
+    },
+    {
+     "path": "/assets/book-open-gd3htU32-perf.js",
+     "method": "GET",
+     "start": 8602.042298,
+     "bytes": 470,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.363065,
+     "end": 8602.362141
+    },
+    {
+     "path": "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     "method": "GET",
+     "start": 8602.042478,
+     "bytes": 1789,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.577918,
+     "end": 8602.575386
+    },
+    {
+     "path": "/assets/manga-DmTxuqMy-perf.js",
+     "method": "GET",
+     "start": 8602.042579,
+     "bytes": 1465,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.582748,
+     "end": 8602.581581
+    },
+    {
+     "path": "/api/uploads",
+     "method": "GET",
+     "start": 8602.091584,
+     "bytes": 123,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.576473,
+     "end": 8602.575736
+    },
+    {
+     "path": "/api/manga/1/page/0?representation=original",
+     "method": "GET",
+     "start": 8602.59178,
+     "bytes": 194153,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.812056,
+     "end": 8605.390813
+    },
+    {
+     "path": "/api/manga/1/page/1?representation=original",
+     "method": "GET",
+     "start": 8602.59231,
+     "bytes": 194079,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.868164,
+     "end": 8605.412477
+    },
+    {
+     "path": "/api/manga/1/page/2?representation=original",
+     "method": "GET",
+     "start": 8602.592523,
+     "bytes": 213221,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.925995,
+     "end": 8606.844773
+    },
+    {
+     "path": "/api/manga/1/info",
+     "method": "GET",
+     "start": 8602.623052,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8602.975465,
+     "end": 8602.975048
+    },
+    {
+     "path": "/api/manga/1/page/3?representation=original",
+     "method": "GET",
+     "start": 8605.39527,
+     "bytes": 212884,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8605.674061,
+     "end": 8608.87898
+    },
+    {
+     "path": "/assets/pfp-1-Dmuu0UFS-perf.png",
+     "method": "GET",
+     "start": 8605.402534,
+     "bytes": 777169,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8605.858786,
+     "end": 8620.132549
+    },
+    {
+     "path": "/api/manga/1/page/4?representation=original",
+     "method": "GET",
+     "start": 8605.416042,
+     "bytes": 202207,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8605.942427,
+     "end": 8609.595772
+    },
+    {
+     "path": "/api/manga/1/page/5?representation=original",
+     "method": "GET",
+     "start": 8606.846209,
+     "bytes": 199750,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8607.424593,
+     "end": 8610.073706
+    },
+    {
+     "path": "/api/manga/1/page/6?representation=original",
+     "method": "GET",
+     "start": 8608.880463,
+     "bytes": 193326,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8609.335346,
+     "end": 8611.454827
+    },
+    {
+     "path": "/api/manga/1/progress/1",
+     "method": "POST",
+     "start": 8608.963087,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8609.566003,
+     "end": 8609.565609
+    },
+    {
+     "path": "/api/manga/1/page/7?representation=original",
+     "method": "GET",
+     "start": 8611.500805,
+     "bytes": 227103,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8611.727822,
+     "end": 8614.299755
+    },
+    {
+     "path": "/api/manga/1/progress/2",
+     "method": "POST",
+     "start": 8612.003487,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8612.323903,
+     "end": 8612.323523
+    },
+    {
+     "path": "/api/manga/1/page/8?representation=original",
+     "method": "GET",
+     "start": 8614.554966,
+     "bytes": 181849,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8614.786338,
+     "end": 8617.661882
+    },
+    {
+     "path": "/api/manga/1/progress/3",
+     "method": "POST",
+     "start": 8615.066976,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8615.311966,
+     "end": 8615.311585
+    },
+    {
+     "path": "/api/manga/1/page/9?representation=original",
+     "method": "GET",
+     "start": 8617.620684,
+     "bytes": 207999,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8617.841697,
+     "end": 8619.488625
+    },
+    {
+     "path": "/api/manga/1/progress/4",
+     "method": "POST",
+     "start": 8618.124781,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8618.371085,
+     "end": 8618.370562
+    },
+    {
+     "path": "/api/manga/1/progress/5",
+     "method": "POST",
+     "start": 8621.182024,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8621.389326,
+     "end": 8621.388886
+    },
+    {
+     "path": "/api/manga/1/progress/6",
+     "method": "POST",
+     "start": 8624.234302,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8624.4418,
+     "end": 8624.441341
+    },
+    {
+     "path": "/api/manga/1/progress/9",
+     "method": "POST",
+     "start": 8627.406027,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8627.613677,
+     "end": 8627.61323
+    },
+    {
+     "path": "/api/manga/2/page/0?representation=original",
+     "method": "GET",
+     "start": 8629.94686,
+     "bytes": 187031,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8630.168436,
+     "end": 8634.902918
+    },
+    {
+     "path": "/api/manga/2/page/1?representation=original",
+     "method": "GET",
+     "start": 8629.947299,
+     "bytes": 199174,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8630.214447,
+     "end": 8633.522404
+    },
+    {
+     "path": "/api/manga/2/page/2?representation=original",
+     "method": "GET",
+     "start": 8629.947638,
+     "bytes": 207213,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8630.260843,
+     "end": 8633.330693
+    },
+    {
+     "path": "/api/manga/2/info",
+     "method": "GET",
+     "start": 8629.950952,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8630.310676,
+     "end": 8630.30944
+    },
+    {
+     "path": "/api/manga/2/progress/0",
+     "method": "POST",
+     "start": 8629.951878,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8630.30515,
+     "end": 8630.30469
+    },
+    {
+     "path": "/api/manga/2/page/3?representation=original",
+     "method": "GET",
+     "start": 8633.331946,
+     "bytes": 215657,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8633.550792,
+     "end": 8635.8738
+    },
+    {
+     "path": "/api/manga/2/page/4?representation=original",
+     "method": "GET",
+     "start": 8633.523599,
+     "bytes": 204534,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8633.8446,
+     "end": 8636.497644
+    },
+    {
+     "path": "/api/manga/2/page/5?representation=original",
+     "method": "GET",
+     "start": 8634.904187,
+     "bytes": 203788,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8635.334583,
+     "end": 8638.149507
+    }
+   ],
+   "resources": [
+    [
+     "/assets/index-DHYGeCG1-perf.js",
+     664.5999999996275,
+     897.5,
+     1505,
+     85378,
+     85078
+    ],
+    [
+     "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     665.5,
+     2217.0999999996275,
+     2730.7000000011176,
+     65241,
+     64941
+    ],
+    [
+     "/assets/index-BtqEF4yN-perf.css",
+     665.5999999996275,
+     1161.800000000745,
+     1925.5,
+     90081,
+     89781
+    ],
+    [
+     "/api/auth/me",
+     2806.0999999996275,
+     3013.5999999996275,
+     3014,
+     381,
+     81
+    ],
+    [
+     "/api/preferences",
+     3026.300000000745,
+     3232.9000000003725,
+     3233.300000000745,
+     357,
+     57
+    ],
+    [
+     "/assets/ReaderView-n3prpcRR-perf.js",
+     3029.9000000003725,
+     3248.9000000003725,
+     3347,
+     26532,
+     26232
+    ],
+    [
+     "/assets/book-open-gd3htU32-perf.js",
+     3030.300000000745,
+     3349.300000000745,
+     3350,
+     573,
+     273
+    ],
+    [
+     "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     3030.4000000003725,
+     3562.800000000745,
+     3563.300000000745,
+     1891,
+     1591
+    ],
+    [
+     "/assets/manga-DmTxuqMy-perf.js",
+     3030.5,
+     3569,
+     3569.4000000003725,
+     1567,
+     1267
+    ],
+    [
+     "/api/uploads",
+     3079.5,
+     3563.4000000003725,
+     3563.5999999996275,
+     315,
+     15
+    ],
+    [
+     "/api/manga/1/page/0",
+     3579.9000000003725,
+     3798,
+     6378.800000000745,
+     194242,
+     193942
+    ],
+    [
+     "/api/manga/1/page/1",
+     3580.4000000003725,
+     3855.4000000003725,
+     6400.4000000003725,
+     194168,
+     193868
+    ],
+    [
+     "/api/manga/1/page/2",
+     3580.5,
+     3913,
+     7832.700000001118,
+     213310,
+     213010
+    ],
+    [
+     "/api/manga/1/info",
+     3611.0999999996275,
+     3962.5999999996275,
+     3962.9000000003725,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/1/page/3",
+     6383.300000000745,
+     6661.5,
+     9866.900000000373,
+     212973,
+     212673
+    ],
+    [
+     "/assets/pfp-1-Dmuu0UFS-perf.png",
+     6390.5999999996275,
+     6845.5999999996275,
+     21120.5,
+     777290,
+     776990
+    ],
+    [
+     "/api/manga/1/page/4",
+     6404,
+     6929.300000000745,
+     10583.700000001118,
+     202296,
+     201996
+    ],
+    [
+     "/api/manga/1/page/5",
+     7834.4000000003725,
+     8411.5,
+     11061.599999999627,
+     199839,
+     199539
+    ],
+    [
+     "/api/manga/1/page/6",
+     9868.400000000373,
+     10322.599999999627,
+     12442.800000000745,
+     193415,
+     193115
+    ],
+    [
+     "/api/manga/1/progress/1",
+     9951.099999999627,
+     10553.200000001118,
+     10553.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/7",
+     12488.900000000373,
+     12714.400000000373,
+     15287.700000001118,
+     227192,
+     226892
+    ],
+    [
+     "/api/manga/1/progress/2",
+     12991.5,
+     13311.099999999627,
+     13311.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/8",
+     15543.099999999627,
+     15773.400000000373,
+     18649.800000000745,
+     181938,
+     181638
+    ],
+    [
+     "/api/manga/1/progress/3",
+     16055,
+     16299,
+     16299.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/9",
+     18608.700000001118,
+     18828.200000001118,
+     20476.599999999627,
+     208088,
+     207788
+    ],
+    [
+     "/api/manga/1/progress/4",
+     19112.800000000745,
+     19358.099999999627,
+     19358.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/5",
+     22170,
+     22376.400000000373,
+     22376.800000000745,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/6",
+     25222.400000000373,
+     25428.900000000373,
+     25429.200000001118,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/9",
+     28394.099999999627,
+     28600.800000000745,
+     28601.099999999627,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/0",
+     30935,
+     31155,
+     35890.800000000745,
+     187120,
+     186820
+    ],
+    [
+     "/api/manga/2/page/1",
+     30935.400000000373,
+     31201.200000001118,
+     34510.300000000745,
+     199263,
+     198963
+    ],
+    [
+     "/api/manga/2/page/2",
+     30935.700000001118,
+     31246.5,
+     34318.59999999963,
+     207302,
+     207002
+    ],
+    [
+     "/api/manga/2/info",
+     30939.099999999627,
+     31296.900000000373,
+     31297.400000000373,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/2/progress/0",
+     30939.900000000373,
+     31292.300000000745,
+     31292.599999999627,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/3",
+     34319.90000000037,
+     34538,
+     36861.70000000112,
+     215746,
+     215446
+    ],
+    [
+     "/api/manga/2/page/4",
+     34511.59999999963,
+     34831.70000000112,
+     37485.59999999963,
+     204623,
+     204323
+    ],
+    [
+     "/api/manga/2/page/5",
+     35892.300000000745,
+     36317.59999999963,
+     39137.40000000037,
+     203877,
+     203577
+    ]
+   ],
+   "before": {
+    "cpuMs": 100.0,
+    "rss": 12357632,
+    "time": 1134.24509867
+   },
+   "after": {
+    "cpuMs": 200.0,
+    "rss": 17068032,
+    "time": 1173.464351988
+   },
+   "paints": [
+    [
+     "1:Page 1",
+     3700,
+     0
+    ],
+    [
+     "1:Page 1",
+     6468,
+     6387.9000000003725
+    ],
+    [
+     "1:Page 2",
+     9484,
+     9452.400000000373
+    ],
+    [
+     "1:Page 3",
+     12532,
+     12495.800000000745
+    ],
+    [
+     "1:Page 4",
+     15600,
+     15553
+    ],
+    [
+     "1:Page 5",
+     18652,
+     18616.099999999627
+    ],
+    [
+     "1:Page 6",
+     21684,
+     21661.099999999627
+    ],
+    [
+     "1:Page 7",
+     24752,
+     24710.300000000745
+    ],
+    [
+     "1:Page 8",
+     27784,
+     27759.900000000373
+    ],
+    [
+     "1:Page 9",
+     27884,
+     27833.099999999627
+    ],
+    [
+     "1:Page 10",
+     27916,
+     27882.900000000373
+    ],
+    [
+     "2:Page 1",
+     30968,
+     0
+    ],
+    [
+     "2:Page 1",
+     35952,
+     35900
+    ]
+   ],
+   "reloadMs": 0,
+   "profile": "Poor connection",
+   "iteration": 0,
+   "mode": "paged",
+   "cache": "cold"
+  },
+  {
+   "events": [
+    {
+     "kind": "first",
+     "chapter": 1,
+     "n": 0,
+     "start": 0,
+     "ready": 7296.199999999255,
+     "decoded": 7316,
+     "end": 7332.4000000003725,
+     "ms": 7332.4000000003725
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 1,
+     "start": 10336.299999998882,
+     "ready": 10343.400000000373,
+     "decoded": 10351.199999999255,
+     "end": 10365.799999998882,
+     "ms": 29.5
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 2,
+     "start": 13366.400000000373,
+     "ready": 13382.900000000373,
+     "decoded": 13396.299999998882,
+     "end": 13415.699999999255,
+     "ms": 49.29999999888241
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 3,
+     "start": 16431.699999999255,
+     "ready": 16449.400000000373,
+     "decoded": 16455.299999998882,
+     "end": 16482.599999999627,
+     "ms": 50.90000000037253
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 4,
+     "start": 19498.299999998882,
+     "ready": 19516.199999999255,
+     "decoded": 19522.199999999255,
+     "end": 19549.099999999627,
+     "ms": 50.80000000074506
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 5,
+     "start": 22551,
+     "ready": 22554.699999999255,
+     "decoded": 22562,
+     "end": 22582.599999999627,
+     "ms": 31.59999999962747
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 6,
+     "start": 25595.900000000373,
+     "ready": 25618,
+     "decoded": 25624.599999999627,
+     "end": 25649.400000000373,
+     "ms": 53.5
+    },
+    {
+     "kind": "rapid",
+     "chapter": 1,
+     "n": 9,
+     "start": 28661.900000000373,
+     "ready": 28799.799999998882,
+     "decoded": 28814,
+     "end": 28832.900000000373,
+     "ms": 171,
+     "lastInputMs": 45.70000000111759
+    },
+    {
+     "kind": "switch",
+     "chapter": 2,
+     "n": 0,
+     "start": 31835.199999999255,
+     "ready": 35066.90000000037,
+     "decoded": 35073.59999999963,
+     "end": 35099.699999999255,
+     "ms": 3264.5
+    }
+   ],
+   "requests": [
+    {
+     "path": "/reader?manga=1&page=0&total=10",
+     "method": "GET",
+     "start": 8638.413927,
+     "bytes": 24212,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8638.635859,
+     "end": 8639.052543
+    },
+    {
+     "path": "/assets/index-DHYGeCG1-perf.js",
+     "method": "GET",
+     "start": 8639.055746,
+     "bytes": 85277,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8640.621915,
+     "end": 8640.620222
+    },
+    {
+     "path": "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     "method": "GET",
+     "start": 8639.055874,
+     "bytes": 65140,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8640.154614,
+     "end": 8640.153499
+    },
+    {
+     "path": "/assets/index-BtqEF4yN-perf.css",
+     "method": "GET",
+     "start": 8639.055989,
+     "bytes": 89973,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8639.343936,
+     "end": 8641.010691
+    },
+    {
+     "path": "/api/auth/me",
+     "method": "GET",
+     "start": 8641.048775,
+     "bytes": 189,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.262428,
+     "end": 8641.259925
+    },
+    {
+     "path": "/api/preferences",
+     "method": "GET",
+     "start": 8641.266563,
+     "bytes": 165,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.475583,
+     "end": 8641.475238
+    },
+    {
+     "path": "/assets/ReaderView-n3prpcRR-perf.js",
+     "method": "GET",
+     "start": 8641.267594,
+     "bytes": 26431,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.740844,
+     "end": 8641.739845
+    },
+    {
+     "path": "/assets/book-open-gd3htU32-perf.js",
+     "method": "GET",
+     "start": 8641.268191,
+     "bytes": 470,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.554625,
+     "end": 8641.553376
+    },
+    {
+     "path": "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     "method": "GET",
+     "start": 8641.268354,
+     "bytes": 1789,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.554416,
+     "end": 8641.553035
+    },
+    {
+     "path": "/assets/manga-DmTxuqMy-perf.js",
+     "method": "GET",
+     "start": 8641.268455,
+     "bytes": 1465,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.54291,
+     "end": 8641.542092
+    },
+    {
+     "path": "/api/uploads",
+     "method": "GET",
+     "start": 8641.277121,
+     "bytes": 123,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.553997,
+     "end": 8641.553251
+    },
+    {
+     "path": "/api/manga/1/page/0?representation=original",
+     "method": "GET",
+     "start": 8641.747766,
+     "bytes": 194153,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8641.969727,
+     "end": 8645.702318
+    },
+    {
+     "path": "/api/manga/1/page/1?representation=original",
+     "method": "GET",
+     "start": 8641.748349,
+     "bytes": 194079,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8642.11349,
+     "end": 8644.600487
+    },
+    {
+     "path": "/api/manga/1/page/2?representation=original",
+     "method": "GET",
+     "start": 8641.748662,
+     "bytes": 213221,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8642.049857,
+     "end": 8644.87539
+    },
+    {
+     "path": "/api/manga/1/info",
+     "method": "GET",
+     "start": 8641.762386,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8642.157235,
+     "end": 8642.156715
+    },
+    {
+     "path": "/api/manga/1/page/3?representation=original",
+     "method": "GET",
+     "start": 8644.602342,
+     "bytes": 212884,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8644.889103,
+     "end": 8648.021362
+    },
+    {
+     "path": "/api/manga/1/page/4?representation=original",
+     "method": "GET",
+     "start": 8644.877699,
+     "bytes": 202207,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8645.223818,
+     "end": 8648.151623
+    },
+    {
+     "path": "/api/manga/1/page/5?representation=original",
+     "method": "GET",
+     "start": 8645.703422,
+     "bytes": 199750,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8646.11454,
+     "end": 8649.992654
+    },
+    {
+     "path": "/assets/pfp-1-Dmuu0UFS-perf.png",
+     "method": "GET",
+     "start": 8645.706882,
+     "bytes": 777169,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8646.266331,
+     "end": 8654.544249
+    },
+    {
+     "path": "/api/manga/1/page/6?representation=original",
+     "method": "GET",
+     "start": 8648.75078,
+     "bytes": 193326,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8649.177827,
+     "end": 8653.176865
+    },
+    {
+     "path": "/api/manga/1/progress/1",
+     "method": "POST",
+     "start": 8649.261451,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8649.7837,
+     "end": 8649.782881
+    },
+    {
+     "path": "/api/manga/1/page/7?representation=original",
+     "method": "GET",
+     "start": 8651.781021,
+     "bytes": 227103,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8652.151648,
+     "end": 8654.698771
+    },
+    {
+     "path": "/api/manga/1/progress/2",
+     "method": "POST",
+     "start": 8652.280767,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8652.693122,
+     "end": 8652.692669
+    },
+    {
+     "path": "/api/manga/1/page/8?representation=original",
+     "method": "GET",
+     "start": 8654.845892,
+     "bytes": 181849,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8655.06588,
+     "end": 8657.432773
+    },
+    {
+     "path": "/api/manga/1/progress/3",
+     "method": "POST",
+     "start": 8655.35797,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8655.56529,
+     "end": 8655.564915
+    },
+    {
+     "path": "/api/manga/1/page/9?representation=original",
+     "method": "GET",
+     "start": 8657.912635,
+     "bytes": 207999,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8658.132277,
+     "end": 8661.145959
+    },
+    {
+     "path": "/api/manga/1/progress/4",
+     "method": "POST",
+     "start": 8658.42434,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8658.632128,
+     "end": 8658.63177
+    },
+    {
+     "path": "/api/manga/1/progress/5",
+     "method": "POST",
+     "start": 8661.473798,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8661.681465,
+     "end": 8661.680999
+    },
+    {
+     "path": "/api/manga/1/progress/6",
+     "method": "POST",
+     "start": 8664.523227,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8664.731057,
+     "end": 8664.730555
+    },
+    {
+     "path": "/api/manga/1/progress/9",
+     "method": "POST",
+     "start": 8667.71418,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8667.925239,
+     "end": 8667.924844
+    },
+    {
+     "path": "/api/manga/2/page/0?representation=original",
+     "method": "GET",
+     "start": 8670.25323,
+     "bytes": 187031,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8670.474246,
+     "end": 8673.459692
+    },
+    {
+     "path": "/api/manga/2/page/1?representation=original",
+     "method": "GET",
+     "start": 8670.253756,
+     "bytes": 199174,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8670.532854,
+     "end": 8672.895811
+    },
+    {
+     "path": "/api/manga/2/page/2?representation=original",
+     "method": "GET",
+     "start": 8670.254064,
+     "bytes": 207213,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8670.590632,
+     "end": 8675.379402
+    },
+    {
+     "path": "/api/manga/2/info",
+     "method": "GET",
+     "start": 8670.257156,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8670.633217,
+     "end": 8670.63268
+    },
+    {
+     "path": "/api/manga/2/progress/0",
+     "method": "POST",
+     "start": 8670.257846,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8670.633006,
+     "end": 8670.632562
+    },
+    {
+     "path": "/api/manga/2/page/3?representation=original",
+     "method": "GET",
+     "start": 8672.898817,
+     "bytes": 215657,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8673.119354,
+     "end": 8676.239193
+    },
+    {
+     "path": "/api/manga/2/page/4?representation=original",
+     "method": "GET",
+     "start": 8673.460971,
+     "bytes": 204534,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8673.810112,
+     "end": 8676.674161
+    },
+    {
+     "path": "/api/manga/2/page/5?representation=original",
+     "method": "GET",
+     "start": 8675.380762,
+     "bytes": 203788,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8675.672722,
+     "end": 8678.260644
+    }
+   ],
+   "resources": [
+    [
+     "/assets/index-DHYGeCG1-perf.js",
+     642.4000000003725,
+     867,
+     2206.7999999988824,
+     85378,
+     85078
+    ],
+    [
+     "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     642.5,
+     976.1999999992549,
+     1740.0999999996275,
+     65241,
+     64941
+    ],
+    [
+     "/assets/index-BtqEF4yN-perf.css",
+     642.5999999996275,
+     929.0999999996275,
+     2597.2999999988824,
+     90081,
+     89781
+    ],
+    [
+     "/api/auth/me",
+     2635.5999999996275,
+     2846,
+     2846.5,
+     381,
+     81
+    ],
+    [
+     "/api/preferences",
+     2853.2999999988824,
+     3061.5,
+     3061.7999999988824,
+     357,
+     57
+    ],
+    [
+     "/assets/ReaderView-n3prpcRR-perf.js",
+     2854.5999999996275,
+     3074.2999999988824,
+     3326.4000000003725,
+     26532,
+     26232
+    ],
+    [
+     "/assets/book-open-gd3htU32-perf.js",
+     2854.9000000003725,
+     3139.4000000003725,
+     3139.9000000003725,
+     573,
+     273
+    ],
+    [
+     "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     2855,
+     3138.9000000003725,
+     3139.699999999255,
+     1891,
+     1591
+    ],
+    [
+     "/assets/manga-DmTxuqMy-perf.js",
+     2855.0999999996275,
+     3128.2999999988824,
+     3128.699999999255,
+     1567,
+     1267
+    ],
+    [
+     "/api/uploads",
+     2863.7999999988824,
+     3139.199999999255,
+     3139.9000000003725,
+     315,
+     15
+    ],
+    [
+     "/api/manga/1/page/0",
+     3334.5999999996275,
+     3555.5999999996275,
+     7288.9000000003725,
+     194242,
+     193942
+    ],
+    [
+     "/api/manga/1/page/1",
+     3335.0999999996275,
+     3693.199999999255,
+     6187,
+     194168,
+     193868
+    ],
+    [
+     "/api/manga/1/page/2",
+     3335.4000000003725,
+     3635.4000000003725,
+     6461.9000000003725,
+     213310,
+     213010
+    ],
+    [
+     "/api/manga/1/info",
+     3349.0999999996275,
+     3742.7999999988824,
+     3743.2999999988824,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/1/page/3",
+     6189.0999999996275,
+     6474.5,
+     9607.900000000373,
+     212973,
+     212673
+    ],
+    [
+     "/api/manga/1/page/4",
+     6464.5,
+     6809.799999998882,
+     9738.199999999255,
+     202296,
+     201996
+    ],
+    [
+     "/api/manga/1/page/5",
+     7290.0999999996275,
+     7700.5,
+     11579.299999998882,
+     199839,
+     199539
+    ],
+    [
+     "/assets/pfp-1-Dmuu0UFS-perf.png",
+     7293.5,
+     7852,
+     16130.900000000373,
+     777290,
+     776990
+    ],
+    [
+     "/api/manga/1/page/6",
+     10337.5,
+     10763.799999998882,
+     14763.5,
+     193415,
+     193115
+    ],
+    [
+     "/api/manga/1/progress/1",
+     10848.199999999255,
+     11369.099999999627,
+     11369.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/7",
+     13367.699999999255,
+     13736.400000000373,
+     16285.400000000373,
+     227192,
+     226892
+    ],
+    [
+     "/api/manga/1/progress/2",
+     13867.5,
+     14278.900000000373,
+     14279.299999998882,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/8",
+     16432.699999999255,
+     16651.199999999255,
+     19019.400000000373,
+     181938,
+     181638
+    ],
+    [
+     "/api/manga/1/progress/3",
+     16944.699999999255,
+     17151.199999999255,
+     17151.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/9",
+     19499.400000000373,
+     19717.799999998882,
+     22732.5,
+     208088,
+     207788
+    ],
+    [
+     "/api/manga/1/progress/4",
+     20011,
+     20218.099999999627,
+     20218.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/5",
+     23060.5,
+     23267.199999999255,
+     23267.599999999627,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/6",
+     26109.900000000373,
+     26316.799999998882,
+     26317.099999999627,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/9",
+     29301,
+     29511.099999999627,
+     29511.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/0",
+     31840.099999999627,
+     32059.799999998882,
+     35046.29999999888,
+     187120,
+     186820
+    ],
+    [
+     "/api/manga/2/page/1",
+     31840.5,
+     32117.5,
+     34482.40000000037,
+     199263,
+     198963
+    ],
+    [
+     "/api/manga/2/page/2",
+     31840.799999998882,
+     32175.099999999627,
+     36966,
+     207302,
+     207002
+    ],
+    [
+     "/api/manga/2/info",
+     31843.900000000373,
+     32218.699999999255,
+     32219.199999999255,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/2/progress/0",
+     31844.599999999627,
+     32219.099999999627,
+     32219.199999999255,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/3",
+     34485.59999999963,
+     34705,
+     37825.79999999888,
+     215746,
+     215446
+    ],
+    [
+     "/api/manga/2/page/4",
+     35047.699999999255,
+     35395.29999999888,
+     38260.699999999255,
+     204623,
+     204323
+    ],
+    [
+     "/api/manga/2/page/5",
+     36967.5,
+     37257.29999999888,
+     39847.199999999255,
+     203877,
+     203577
+    ]
+   ],
+   "before": {
+    "cpuMs": 200.0,
+    "rss": 17068032,
+    "time": 1173.650958093
+   },
+   "after": {
+    "cpuMs": 300.0,
+    "rss": 18882560,
+    "time": 1213.551483369
+   },
+   "paints": [
+    [
+     "1:Page 1",
+     3368,
+     0
+    ],
+    [
+     "1:Page 1",
+     7352,
+     7295.699999999255
+    ],
+    [
+     "1:Page 2",
+     10384,
+     10342.799999998882
+    ],
+    [
+     "1:Page 3",
+     13400,
+     13373.599999999627
+    ],
+    [
+     "1:Page 4",
+     16484,
+     16438.900000000373
+    ],
+    [
+     "1:Page 5",
+     19552,
+     19505.699999999255
+    ],
+    [
+     "1:Page 6",
+     22600,
+     22554.199999999255
+    ],
+    [
+     "1:Page 7",
+     25652,
+     25617.400000000373
+    ],
+    [
+     "1:Page 8",
+     28700,
+     28668.900000000373
+    ],
+    [
+     "1:Page 9",
+     28752,
+     28733.599999999627
+    ],
+    [
+     "1:Page 10",
+     28836,
+     28793.599999999627
+    ],
+    [
+     "2:Page 1",
+     31868,
+     0
+    ],
+    [
+     "2:Page 1",
+     35120,
+     35053.90000000037
+    ]
+   ],
+   "reloadMs": 0,
+   "profile": "Poor connection",
+   "iteration": 0,
+   "mode": "paged",
+   "cache": "warm"
+  },
+  {
+   "events": [
+    {
+     "kind": "first",
+     "chapter": 1,
+     "n": 0,
+     "start": 0,
+     "ready": 7783.200000001118,
+     "decoded": 7792.4000000003725,
+     "end": 7815.200000001118,
+     "ms": 7815.200000001118
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 1,
+     "start": 10819.200000001118,
+     "ready": 10819.700000001118,
+     "decoded": 10827.400000000373,
+     "end": 10848.60000000149,
+     "ms": 29.40000000037253
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 2,
+     "start": 13852.300000000745,
+     "ready": 13852.700000001118,
+     "decoded": 13860.300000000745,
+     "end": 13882.10000000149,
+     "ms": 29.800000000745058
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 3,
+     "start": 16885.900000000373,
+     "ready": 16886.200000001118,
+     "decoded": 16892.800000000745,
+     "end": 16915.5,
+     "ms": 29.59999999962747
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 4,
+     "start": 19919.800000000745,
+     "ready": 19920.10000000149,
+     "decoded": 19926.200000001118,
+     "end": 19949,
+     "ms": 29.199999999254942
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 5,
+     "start": 22952.700000001118,
+     "ready": 22953,
+     "decoded": 22959.5,
+     "end": 22982.5,
+     "ms": 29.799999998882413
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 6,
+     "start": 25984.60000000149,
+     "ready": 25985,
+     "decoded": 25991.800000000745,
+     "end": 26016,
+     "ms": 31.399999998509884
+    },
+    {
+     "kind": "rapid",
+     "chapter": 1,
+     "n": 9,
+     "start": 29018.200000001118,
+     "ready": 29142.800000000745,
+     "decoded": 29151.800000000745,
+     "end": 29182.700000001118,
+     "ms": 164.5,
+     "lastInputMs": 40.09999999962747
+    },
+    {
+     "kind": "switch",
+     "chapter": 2,
+     "n": 0,
+     "start": 32194.300000000745,
+     "ready": 37633.800000000745,
+     "decoded": 37640.300000000745,
+     "end": 37666.300000000745,
+     "ms": 5472
+    }
+   ],
+   "requests": [
+    {
+     "path": "/reader?manga=1&page=0&total=10",
+     "method": "GET",
+     "start": 8678.53227,
+     "bytes": 24212,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8678.95856,
+     "end": 8679.198649
+    },
+    {
+     "path": "/assets/index-DHYGeCG1-perf.js",
+     "method": "GET",
+     "start": 8679.201218,
+     "bytes": 85277,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8679.877952,
+     "end": 8679.876429
+    },
+    {
+     "path": "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     "method": "GET",
+     "start": 8679.201361,
+     "bytes": 65140,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8680.492207,
+     "end": 8680.488311
+    },
+    {
+     "path": "/assets/index-BtqEF4yN-perf.css",
+     "method": "GET",
+     "start": 8679.201448,
+     "bytes": 89973,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8680.112908,
+     "end": 8682.183161
+    },
+    {
+     "path": "/api/auth/me",
+     "method": "GET",
+     "start": 8682.218308,
+     "bytes": 189,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.426256,
+     "end": 8682.425724
+    },
+    {
+     "path": "/api/preferences",
+     "method": "GET",
+     "start": 8682.431648,
+     "bytes": 164,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.640214,
+     "end": 8682.638692
+    },
+    {
+     "path": "/assets/ReaderView-n3prpcRR-perf.js",
+     "method": "GET",
+     "start": 8682.432745,
+     "bytes": 26431,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.904788,
+     "end": 8682.903918
+    },
+    {
+     "path": "/assets/book-open-gd3htU32-perf.js",
+     "method": "GET",
+     "start": 8682.433291,
+     "bytes": 470,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.705227,
+     "end": 8682.702218
+    },
+    {
+     "path": "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     "method": "GET",
+     "start": 8682.43347,
+     "bytes": 1789,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.917402,
+     "end": 8682.914594
+    },
+    {
+     "path": "/assets/manga-DmTxuqMy-perf.js",
+     "method": "GET",
+     "start": 8682.433573,
+     "bytes": 1465,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.923839,
+     "end": 8682.921165
+    },
+    {
+     "path": "/api/uploads",
+     "method": "GET",
+     "start": 8682.450792,
+     "bytes": 123,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8682.923421,
+     "end": 8682.921934
+    },
+    {
+     "path": "/api/manga/1/info",
+     "method": "GET",
+     "start": 8682.942567,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8683.153597,
+     "end": 8683.153184
+    },
+    {
+     "path": "/api/manga/1/page/0?representation=original",
+     "method": "GET",
+     "start": 8682.943328,
+     "bytes": 194153,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8683.16558,
+     "end": 8686.30135
+    },
+    {
+     "path": "/api/manga/1/page/1?representation=original",
+     "method": "GET",
+     "start": 8682.943451,
+     "bytes": 194079,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8683.223472,
+     "end": 8685.531105
+    },
+    {
+     "path": "/api/manga/1/page/2?representation=original",
+     "method": "GET",
+     "start": 8682.943516,
+     "bytes": 213221,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8683.281011,
+     "end": 8687.117369
+    },
+    {
+     "path": "/api/manga/1/page/3?representation=original",
+     "method": "GET",
+     "start": 8685.535784,
+     "bytes": 212884,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8685.872023,
+     "end": 8688.240841
+    },
+    {
+     "path": "/assets/pfp-1-Dmuu0UFS-perf.png",
+     "method": "GET",
+     "start": 8686.303255,
+     "bytes": 777169,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8686.765268,
+     "end": 8701.928863
+    },
+    {
+     "path": "/api/manga/1/page/4?representation=original",
+     "method": "GET",
+     "start": 8686.303812,
+     "bytes": 202207,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8686.919955,
+     "end": 8691.041874
+    },
+    {
+     "path": "/api/manga/1/page/5?representation=original",
+     "method": "GET",
+     "start": 8687.118566,
+     "bytes": 199750,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8687.56717,
+     "end": 8690.479125
+    },
+    {
+     "path": "/api/manga/1/page/6?representation=original",
+     "method": "GET",
+     "start": 8689.355371,
+     "bytes": 193326,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8689.632124,
+     "end": 8691.785112
+    },
+    {
+     "path": "/api/manga/1/progress/1",
+     "method": "POST",
+     "start": 8689.854941,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8690.184301,
+     "end": 8690.183895
+    },
+    {
+     "path": "/api/manga/1/page/7?representation=original",
+     "method": "GET",
+     "start": 8692.385893,
+     "bytes": 227103,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8692.61609,
+     "end": 8694.853215
+    },
+    {
+     "path": "/api/manga/1/progress/2",
+     "method": "POST",
+     "start": 8692.895325,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8693.136139,
+     "end": 8693.135099
+    },
+    {
+     "path": "/api/manga/1/page/8?representation=original",
+     "method": "GET",
+     "start": 8695.419662,
+     "bytes": 181849,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8695.6394,
+     "end": 8698.532003
+    },
+    {
+     "path": "/api/manga/1/progress/3",
+     "method": "POST",
+     "start": 8695.931923,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8696.164799,
+     "end": 8696.164384
+    },
+    {
+     "path": "/api/manga/1/page/9?representation=original",
+     "method": "GET",
+     "start": 8698.453049,
+     "bytes": 207999,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8698.67217,
+     "end": 8701.510918
+    },
+    {
+     "path": "/api/manga/1/progress/4",
+     "method": "POST",
+     "start": 8698.965319,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8699.179226,
+     "end": 8699.1788
+    },
+    {
+     "path": "/api/manga/1/progress/5",
+     "method": "POST",
+     "start": 8701.997988,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8702.205578,
+     "end": 8702.205207
+    },
+    {
+     "path": "/api/manga/1/progress/6",
+     "method": "POST",
+     "start": 8705.030205,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8705.237937,
+     "end": 8705.23746
+    },
+    {
+     "path": "/api/manga/1/progress/9",
+     "method": "POST",
+     "start": 8708.187749,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8708.394622,
+     "end": 8708.394321
+    },
+    {
+     "path": "/api/manga/2/info",
+     "method": "GET",
+     "start": 8710.731839,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8710.94683,
+     "end": 8710.94575
+    },
+    {
+     "path": "/api/manga/2/progress/0",
+     "method": "POST",
+     "start": 8710.732412,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8710.940394,
+     "end": 8710.939981
+    },
+    {
+     "path": "/api/manga/2/page/0?representation=original",
+     "method": "GET",
+     "start": 8710.732857,
+     "bytes": 187031,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8711.015924,
+     "end": 8716.148854
+    },
+    {
+     "path": "/api/manga/2/page/1?representation=original",
+     "method": "GET",
+     "start": 8710.732936,
+     "bytes": 199174,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8710.959012,
+     "end": 8713.939626
+    },
+    {
+     "path": "/api/manga/2/page/2?representation=original",
+     "method": "GET",
+     "start": 8710.732992,
+     "bytes": 207213,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8711.067425,
+     "end": 8713.1759
+    },
+    {
+     "path": "/api/manga/2/page/3?representation=original",
+     "method": "GET",
+     "start": 8713.176929,
+     "bytes": 215657,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8713.47245,
+     "end": 8716.194123
+    },
+    {
+     "path": "/api/manga/2/page/4?representation=original",
+     "method": "GET",
+     "start": 8713.940796,
+     "bytes": 204534,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8714.198177,
+     "end": 8716.420355
+    },
+    {
+     "path": "/api/manga/2/page/5?representation=original",
+     "method": "GET",
+     "start": 8716.150255,
+     "bytes": 203788,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8716.368405,
+     "end": 8719.728199
+    }
+   ],
+   "resources": [
+    [
+     "/assets/index-DHYGeCG1-perf.js",
+     669.6000000014901,
+     892.7000000011176,
+     1344.7000000011176,
+     85378,
+     85078
+    ],
+    [
+     "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     669.7000000011176,
+     1405.6000000014901,
+     1956.6000000014901,
+     65241,
+     64941
+    ],
+    [
+     "/assets/index-BtqEF4yN-perf.css",
+     669.7000000011176,
+     1580,
+     3651.4000000003725,
+     90081,
+     89781
+    ],
+    [
+     "/api/auth/me",
+     3686.7000000011176,
+     3893.60000000149,
+     3894.10000000149,
+     381,
+     81
+    ],
+    [
+     "/api/preferences",
+     3900.10000000149,
+     4106.60000000149,
+     4107,
+     356,
+     56
+    ],
+    [
+     "/assets/ReaderView-n3prpcRR-perf.js",
+     3901.4000000003725,
+     4120.4000000003725,
+     4372.200000001118,
+     26532,
+     26232
+    ],
+    [
+     "/assets/book-open-gd3htU32-perf.js",
+     3901.7000000011176,
+     4169.9000000003725,
+     4170.5,
+     573,
+     273
+    ],
+    [
+     "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     3901.800000000745,
+     4382.5,
+     4382.9000000003725,
+     1891,
+     1591
+    ],
+    [
+     "/assets/manga-DmTxuqMy-perf.js",
+     3901.9000000003725,
+     4389,
+     4389.5,
+     1567,
+     1267
+    ],
+    [
+     "/api/uploads",
+     3919.2000000011176,
+     4390,
+     4390.300000000745,
+     315,
+     15
+    ],
+    [
+     "/api/manga/1/info",
+     4411,
+     4621.200000001118,
+     4621.5,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/1/page/0",
+     4411.700000001118,
+     4633.300000000745,
+     7769.60000000149,
+     194242,
+     193942
+    ],
+    [
+     "/api/manga/1/page/1",
+     4411.800000000745,
+     4691,
+     6999.4000000003725,
+     194168,
+     193868
+    ],
+    [
+     "/api/manga/1/page/2",
+     4411.9000000003725,
+     4748.5,
+     8585.60000000149,
+     213310,
+     213010
+    ],
+    [
+     "/api/manga/1/page/3",
+     7004.10000000149,
+     7339.700000001118,
+     9709.10000000149,
+     212973,
+     212673
+    ],
+    [
+     "/assets/pfp-1-Dmuu0UFS-perf.png",
+     7771.60000000149,
+     8233,
+     23397.10000000149,
+     777290,
+     776990
+    ],
+    [
+     "/api/manga/1/page/4",
+     7772.10000000149,
+     8387.5,
+     12510.200000001118,
+     202296,
+     201996
+    ],
+    [
+     "/api/manga/1/page/5",
+     8586.900000000373,
+     9032.5,
+     11947.400000000373,
+     199839,
+     199539
+    ],
+    [
+     "/api/manga/1/page/6",
+     10823.700000001118,
+     11099.700000001118,
+     13253.400000000373,
+     193415,
+     193115
+    ],
+    [
+     "/api/manga/1/progress/1",
+     11323.400000000373,
+     11651.800000000745,
+     11652.200000001118,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/7",
+     13854.300000000745,
+     14083.800000000745,
+     16321.60000000149,
+     227192,
+     226892
+    ],
+    [
+     "/api/manga/1/progress/2",
+     14363.800000000745,
+     14603.10000000149,
+     14603.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/8",
+     16888,
+     17106.800000000745,
+     20000.300000000745,
+     181938,
+     181638
+    ],
+    [
+     "/api/manga/1/progress/3",
+     17400.400000000373,
+     17632.400000000373,
+     17632.700000001118,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/9",
+     19921.5,
+     20139.60000000149,
+     22979.300000000745,
+     208088,
+     207788
+    ],
+    [
+     "/api/manga/1/progress/4",
+     20433.700000001118,
+     20646.700000001118,
+     20647.10000000149,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/5",
+     23466.300000000745,
+     23673.300000000745,
+     23673.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/6",
+     26498.60000000149,
+     26705.400000000373,
+     26705.700000001118,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/9",
+     29656.200000001118,
+     29862.300000000745,
+     29862.60000000149,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/info",
+     32200.300000000745,
+     32413.60000000149,
+     32414.10000000149,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/2/progress/0",
+     32200.700000001118,
+     32407.900000000373,
+     32408.300000000745,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/0",
+     32201.10000000149,
+     32483.300000000745,
+     37617.10000000149,
+     187120,
+     186820
+    ],
+    [
+     "/api/manga/2/page/1",
+     32201.300000000745,
+     32426.60000000149,
+     35408,
+     199263,
+     198963
+    ],
+    [
+     "/api/manga/2/page/2",
+     32201.400000000373,
+     32534.900000000373,
+     34644.20000000112,
+     207302,
+     207002
+    ],
+    [
+     "/api/manga/2/page/3",
+     34645.300000000745,
+     34939.60000000149,
+     37662.40000000037,
+     215746,
+     215446
+    ],
+    [
+     "/api/manga/2/page/4",
+     35409.20000000112,
+     35665.70000000112,
+     37888.70000000112,
+     204623,
+     204323
+    ],
+    [
+     "/api/manga/2/page/5",
+     37618.60000000149,
+     37836.10000000149,
+     41196.5,
+     203877,
+     203577
+    ]
+   ],
+   "before": {
+    "cpuMs": 300.0,
+    "rss": 18890752,
+    "time": 1213.767055417
+   },
+   "after": {
+    "cpuMs": 380.0,
+    "rss": 19865600,
+    "time": 1255.038190249
+   },
+   "paints": [
+    [
+     "1:Page 4",
+     4484,
+     0
+    ],
+    [
+     "1:Page 5",
+     4484,
+     0
+    ],
+    [
+     "1:Page 2",
+     7020,
+     7002.60000000149
+    ],
+    [
+     "1:Page 1",
+     7832,
+     7770.4000000003725
+    ],
+    [
+     "1:Page 3",
+     8592,
+     8586.200000001118
+    ],
+    [
+     "1:Page 4",
+     9712,
+     9710.200000001118
+    ],
+    [
+     "1:Page 6",
+     11952,
+     11949.400000000373
+    ],
+    [
+     "1:Page 5",
+     12512,
+     12510.800000000745
+    ],
+    [
+     "1:Page 7",
+     13256,
+     13253.900000000373
+    ],
+    [
+     "1:Page 8",
+     16324,
+     16322.10000000149
+    ],
+    [
+     "1:Page 9",
+     20020,
+     20000.700000001118
+    ],
+    [
+     "1:Page 10",
+     23184,
+     22979.700000001118
+    ],
+    [
+     "2:Page 4",
+     32216,
+     0
+    ],
+    [
+     "2:Page 5",
+     32216,
+     0
+    ],
+    [
+     "2:Page 3",
+     34652,
+     34644.60000000149
+    ],
+    [
+     "2:Page 2",
+     35424,
+     35408.5
+    ],
+    [
+     "2:Page 1",
+     37668,
+     37617.90000000037
+    ],
+    [
+     "2:Page 4",
+     37668,
+     37663.20000000112
+    ],
+    [
+     "2:Page 5",
+     37892,
+     37889.20000000112
+    ],
+    [
+     "2:Page 6",
+     41200,
+     41197.40000000037
+    ]
+   ],
+   "reloadMs": 0,
+   "profile": "Poor connection",
+   "iteration": 0,
+   "mode": "scroll",
+   "cache": "cold"
+  },
+  {
+   "events": [
+    {
+     "kind": "first",
+     "chapter": 1,
+     "n": 0,
+     "start": 0,
+     "ready": 6970.800000000745,
+     "decoded": 6980.4000000003725,
+     "end": 7002.699999999255,
+     "ms": 7002.699999999255
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 1,
+     "start": 10003.300000000745,
+     "ready": 10003.699999999255,
+     "decoded": 10010.599999999627,
+     "end": 10037.300000000745,
+     "ms": 34
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 2,
+     "start": 13042.599999999627,
+     "ready": 13042.900000000373,
+     "decoded": 13050.5,
+     "end": 13069.5,
+     "ms": 26.90000000037253
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 3,
+     "start": 16071.400000000373,
+     "ready": 16071.599999999627,
+     "decoded": 16081.099999999627,
+     "end": 16103,
+     "ms": 31.59999999962747
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 4,
+     "start": 19109.400000000373,
+     "ready": 19109.699999999255,
+     "decoded": 19116.400000000373,
+     "end": 19136.400000000373,
+     "ms": 27
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 5,
+     "start": 22143.599999999627,
+     "ready": 22143.800000000745,
+     "decoded": 22150.199999999255,
+     "end": 22169.900000000373,
+     "ms": 26.300000000745058
+    },
+    {
+     "kind": "turn",
+     "chapter": 1,
+     "n": 6,
+     "start": 25176.400000000373,
+     "ready": 25176.900000000373,
+     "decoded": 25182.699999999255,
+     "end": 25203.400000000373,
+     "ms": 27
+    },
+    {
+     "kind": "rapid",
+     "chapter": 1,
+     "n": 9,
+     "start": 28209.199999999255,
+     "ready": 28334.5,
+     "decoded": 28342.099999999627,
+     "end": 28370,
+     "ms": 160.80000000074506,
+     "lastInputMs": 35.59999999962747
+    },
+    {
+     "kind": "switch",
+     "chapter": 2,
+     "n": 0,
+     "start": 31383.699999999255,
+     "ready": 34604.09999999963,
+     "decoded": 34621.90000000037,
+     "end": 34637.300000000745,
+     "ms": 3253.60000000149
+    }
+   ],
+   "requests": [
+    {
+     "path": "/reader?manga=1&page=0&total=10",
+     "method": "GET",
+     "start": 8719.913213,
+     "bytes": 24212,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8720.640682,
+     "end": 8720.880717
+    },
+    {
+     "path": "/assets/index-DHYGeCG1-perf.js",
+     "method": "GET",
+     "start": 8720.884648,
+     "bytes": 85277,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8722.600501,
+     "end": 8722.598959
+    },
+    {
+     "path": "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     "method": "GET",
+     "start": 8720.884742,
+     "bytes": 65140,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8722.257915,
+     "end": 8722.256423
+    },
+    {
+     "path": "/assets/index-BtqEF4yN-perf.css",
+     "method": "GET",
+     "start": 8720.884801,
+     "bytes": 89973,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8721.169941,
+     "end": 8722.455912
+    },
+    {
+     "path": "/api/auth/me",
+     "method": "GET",
+     "start": 8722.628941,
+     "bytes": 189,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8722.836636,
+     "end": 8722.836182
+    },
+    {
+     "path": "/api/preferences",
+     "method": "GET",
+     "start": 8722.841237,
+     "bytes": 164,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.048612,
+     "end": 8723.047936
+    },
+    {
+     "path": "/assets/ReaderView-n3prpcRR-perf.js",
+     "method": "GET",
+     "start": 8722.841977,
+     "bytes": 26431,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.314136,
+     "end": 8723.313276
+    },
+    {
+     "path": "/assets/book-open-gd3htU32-perf.js",
+     "method": "GET",
+     "start": 8722.842457,
+     "bytes": 470,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.111954,
+     "end": 8723.111292
+    },
+    {
+     "path": "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     "method": "GET",
+     "start": 8722.842602,
+     "bytes": 1789,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.120444,
+     "end": 8723.119448
+    },
+    {
+     "path": "/assets/manga-DmTxuqMy-perf.js",
+     "method": "GET",
+     "start": 8722.842728,
+     "bytes": 1465,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.129498,
+     "end": 8723.12563
+    },
+    {
+     "path": "/api/uploads",
+     "method": "GET",
+     "start": 8722.853267,
+     "bytes": 123,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.128717,
+     "end": 8723.126081
+    },
+    {
+     "path": "/api/manga/1/info",
+     "method": "GET",
+     "start": 8723.330595,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.543911,
+     "end": 8723.542492
+    },
+    {
+     "path": "/api/manga/1/page/0?representation=original",
+     "method": "GET",
+     "start": 8723.331663,
+     "bytes": 194153,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.554608,
+     "end": 8726.865645
+    },
+    {
+     "path": "/api/manga/1/page/1?representation=original",
+     "method": "GET",
+     "start": 8723.331851,
+     "bytes": 194079,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.648258,
+     "end": 8729.171869
+    },
+    {
+     "path": "/api/manga/1/page/2?representation=original",
+     "method": "GET",
+     "start": 8723.331932,
+     "bytes": 213221,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8723.603252,
+     "end": 8726.882435
+    },
+    {
+     "path": "/assets/pfp-1-Dmuu0UFS-perf.png",
+     "method": "GET",
+     "start": 8726.868311,
+     "bytes": 777169,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8727.086347,
+     "end": 8739.672203
+    },
+    {
+     "path": "/api/manga/1/page/3?representation=original",
+     "method": "GET",
+     "start": 8726.869189,
+     "bytes": 212884,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8727.131533,
+     "end": 8730.669722
+    },
+    {
+     "path": "/api/manga/1/page/4?representation=original",
+     "method": "GET",
+     "start": 8726.884777,
+     "bytes": 202207,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8727.204257,
+     "end": 8731.381183
+    },
+    {
+     "path": "/api/manga/1/page/5?representation=original",
+     "method": "GET",
+     "start": 8729.173327,
+     "bytes": 199750,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8729.582874,
+     "end": 8734.420979
+    },
+    {
+     "path": "/api/manga/1/progress/1",
+     "method": "POST",
+     "start": 8730.420112,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8730.693275,
+     "end": 8730.692884
+    },
+    {
+     "path": "/api/manga/1/page/6?representation=original",
+     "method": "GET",
+     "start": 8730.671752,
+     "bytes": 193326,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8730.997403,
+     "end": 8733.290887
+    },
+    {
+     "path": "/api/manga/1/page/7?representation=original",
+     "method": "GET",
+     "start": 8732.958388,
+     "bytes": 227103,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8733.304368,
+     "end": 8737.377934
+    },
+    {
+     "path": "/api/manga/1/progress/2",
+     "method": "POST",
+     "start": 8733.468972,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8733.811127,
+     "end": 8733.810744
+    },
+    {
+     "path": "/api/manga/1/page/8?representation=original",
+     "method": "GET",
+     "start": 8735.985824,
+     "bytes": 181849,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8736.257568,
+     "end": 8739.521318
+    },
+    {
+     "path": "/api/manga/1/progress/3",
+     "method": "POST",
+     "start": 8736.486396,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8736.775076,
+     "end": 8736.774637
+    },
+    {
+     "path": "/api/manga/1/page/9?representation=original",
+     "method": "GET",
+     "start": 8739.024031,
+     "bytes": 207999,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8739.272151,
+     "end": 8742.590561
+    },
+    {
+     "path": "/api/manga/1/progress/4",
+     "method": "POST",
+     "start": 8739.524747,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8740.268686,
+     "end": 8740.268381
+    },
+    {
+     "path": "/api/manga/1/progress/5",
+     "method": "POST",
+     "start": 8742.569909,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8742.77725,
+     "end": 8742.77675
+    },
+    {
+     "path": "/api/manga/1/progress/6",
+     "method": "POST",
+     "start": 8745.602136,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8745.811157,
+     "end": 8745.810675
+    },
+    {
+     "path": "/api/manga/1/progress/9",
+     "method": "POST",
+     "start": 8748.760336,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8748.96877,
+     "end": 8748.967975
+    },
+    {
+     "path": "/api/manga/2/info",
+     "method": "GET",
+     "start": 8751.304072,
+     "bytes": 1030,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8751.519326,
+     "end": 8751.518842
+    },
+    {
+     "path": "/api/manga/2/progress/0",
+     "method": "POST",
+     "start": 8751.304641,
+     "bytes": 64,
+     "superseded": false,
+     "status": 204,
+     "disk": false,
+     "headers": 8751.512168,
+     "end": 8751.511834
+    },
+    {
+     "path": "/api/manga/2/page/0?representation=original",
+     "method": "GET",
+     "start": 8751.305164,
+     "bytes": 187031,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8751.531287,
+     "end": 8754.497662
+    },
+    {
+     "path": "/api/manga/2/page/1?representation=original",
+     "method": "GET",
+     "start": 8751.305267,
+     "bytes": 199174,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8751.589139,
+     "end": 8753.971809
+    },
+    {
+     "path": "/api/manga/2/page/2?representation=original",
+     "method": "GET",
+     "start": 8751.305315,
+     "bytes": 207213,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8751.646212,
+     "end": 8757.654172
+    },
+    {
+     "path": "/api/manga/2/page/3?representation=original",
+     "method": "GET",
+     "start": 8753.973228,
+     "bytes": 215657,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8754.214403,
+     "end": 8756.686345
+    },
+    {
+     "path": "/api/manga/2/page/4?representation=original",
+     "method": "GET",
+     "start": 8754.500901,
+     "bytes": 204534,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8754.8414,
+     "end": 8757.476485
+    },
+    {
+     "path": "/api/manga/2/page/5?representation=original",
+     "method": "GET",
+     "start": 8756.689211,
+     "bytes": 203788,
+     "superseded": false,
+     "status": 200,
+     "disk": false,
+     "headers": 8756.939512,
+     "end": 8759.043975
+    }
+   ],
+   "resources": [
+    [
+     "/assets/index-DHYGeCG1-perf.js",
+     972.1999999992549,
+     1190.4000000003725,
+     2686.5,
+     85378,
+     85078
+    ],
+    [
+     "/assets/runtime-core.esm-bundler-tGGLjMMy-perf.js",
+     972.3000000007451,
+     1315.5999999996275,
+     2343.9000000003725,
+     65241,
+     64941
+    ],
+    [
+     "/assets/index-BtqEF4yN-perf.css",
+     972.3000000007451,
+     1256.4000000003725,
+     2543.4000000003725,
+     90081,
+     89781
+    ],
+    [
+     "/api/auth/me",
+     2716.5,
+     2923.199999999255,
+     2923.699999999255,
+     381,
+     81
+    ],
+    [
+     "/api/preferences",
+     2928.800000000745,
+     3135.0999999996275,
+     3135.5,
+     356,
+     56
+    ],
+    [
+     "/assets/ReaderView-n3prpcRR-perf.js",
+     2929.800000000745,
+     3149,
+     3400.800000000745,
+     26532,
+     26232
+    ],
+    [
+     "/assets/book-open-gd3htU32-perf.js",
+     2930,
+     3198.5,
+     3198.800000000745,
+     573,
+     273
+    ],
+    [
+     "/assets/mangaMetadata-BTHUsDOW-perf.js",
+     2930.0999999996275,
+     3206.5,
+     3206.9000000003725,
+     1891,
+     1591
+    ],
+    [
+     "/assets/manga-DmTxuqMy-perf.js",
+     2930.199999999255,
+     3212.699999999255,
+     3213.0999999996275,
+     1567,
+     1267
+    ],
+    [
+     "/api/uploads",
+     2940.800000000745,
+     3213.300000000745,
+     3213.5999999996275,
+     315,
+     15
+    ],
+    [
+     "/api/manga/1/info",
+     3418.300000000745,
+     3629.5999999996275,
+     3630,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/1/page/0",
+     3419.199999999255,
+     3641.5,
+     6953.0999999996275,
+     194242,
+     193942
+    ],
+    [
+     "/api/manga/1/page/2",
+     3419.4000000003725,
+     3687.9000000003725,
+     6969.9000000003725,
+     213310,
+     213010
+    ],
+    [
+     "/api/manga/1/page/1",
+     3419.4000000003725,
+     3734.4000000003725,
+     9259.400000000373,
+     194168,
+     193868
+    ],
+    [
+     "/assets/pfp-1-Dmuu0UFS-perf.png",
+     6955.9000000003725,
+     7173.199999999255,
+     19759.699999999255,
+     777290,
+     776990
+    ],
+    [
+     "/api/manga/1/page/3",
+     6956.699999999255,
+     7214.5999999996275,
+     10757.199999999255,
+     212973,
+     212673
+    ],
+    [
+     "/api/manga/1/page/4",
+     6972.4000000003725,
+     7290.5,
+     11468.599999999627,
+     202296,
+     201996
+    ],
+    [
+     "/api/manga/1/page/5",
+     9260.900000000373,
+     9669.5,
+     14508.5,
+     199839,
+     199539
+    ],
+    [
+     "/api/manga/1/progress/1",
+     10507.699999999255,
+     10780.099999999627,
+     10780.300000000745,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/6",
+     10759.300000000745,
+     11082.400000000373,
+     13378.300000000745,
+     193415,
+     193115
+    ],
+    [
+     "/api/manga/1/page/7",
+     13045.900000000373,
+     13390.400000000373,
+     17465.5,
+     227192,
+     226892
+    ],
+    [
+     "/api/manga/1/progress/2",
+     13556.599999999627,
+     13898,
+     13898.300000000745,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/8",
+     16073.400000000373,
+     16344.300000000745,
+     19608.800000000745,
+     181938,
+     181638
+    ],
+    [
+     "/api/manga/1/progress/3",
+     16574,
+     16861.699999999255,
+     16862.099999999627,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/page/9",
+     19111.599999999627,
+     19358.900000000373,
+     22678,
+     208088,
+     207788
+    ],
+    [
+     "/api/manga/1/progress/4",
+     19612.400000000373,
+     20355.699999999255,
+     20355.900000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/5",
+     22657.5,
+     22863.800000000745,
+     22864.300000000745,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/6",
+     25689.800000000745,
+     25897.699999999255,
+     25898.199999999255,
+     300,
+     0
+    ],
+    [
+     "/api/manga/1/progress/9",
+     28848,
+     29055.099999999627,
+     29055.5,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/info",
+     31391.800000000745,
+     31606,
+     31606.300000000745,
+     1221,
+     921
+    ],
+    [
+     "/api/manga/2/progress/0",
+     31392.199999999255,
+     31599.099999999627,
+     31599.400000000373,
+     300,
+     0
+    ],
+    [
+     "/api/manga/2/page/1",
+     31392.800000000745,
+     31675.599999999627,
+     34059.300000000745,
+     199263,
+     198963
+    ],
+    [
+     "/api/manga/2/page/0",
+     31392.800000000745,
+     31618.099999999627,
+     34585.199999999255,
+     187120,
+     186820
+    ],
+    [
+     "/api/manga/2/page/2",
+     31392.800000000745,
+     31733.199999999255,
+     37741.699999999255,
+     207302,
+     207002
+    ],
+    [
+     "/api/manga/2/page/3",
+     34060.800000000745,
+     34299.5,
+     36773.90000000037,
+     215746,
+     215446
+    ],
+    [
+     "/api/manga/2/page/4",
+     34588.5,
+     34928.09999999963,
+     37564,
+     204623,
+     204323
+    ],
+    [
+     "/api/manga/2/page/5",
+     36776.800000000745,
+     37026.09999999963,
+     39131.5,
+     203877,
+     203577
+    ]
+   ],
+   "before": {
+    "cpuMs": 380.0,
+    "rss": 19865600,
+    "time": 1255.149811889
+   },
+   "after": {
+    "cpuMs": 450.0,
+    "rss": 20066304,
+    "time": 1294.305537006
+   },
+   "paints": [
+    [
+     "1:Page 4",
+     3436,
+     0
+    ],
+    [
+     "1:Page 5",
+     3436,
+     0
+    ],
+    [
+     "1:Page 1",
+     7004,
+     6954.5
+    ],
+    [
+     "1:Page 3",
+     7004,
+     6971.5
+    ],
+    [
+     "1:Page 2",
+     9272,
+     9260
+    ],
+    [
+     "1:Page 4",
+     10764,
+     10758.400000000373
+    ],
+    [
+     "1:Page 5",
+     11472,
+     11470.099999999627
+    ],
+    [
+     "1:Page 7",
+     13380,
+     13379
+    ],
+    [
+     "1:Page 6",
+     14512,
+     14509.199999999255
+    ],
+    [
+     "1:Page 8",
+     17468,
+     17466.699999999255
+    ],
+    [
+     "1:Page 9",
+     19624,
+     19609.300000000745
+    ],
+    [
+     "1:Page 10",
+     22680,
+     22678.599999999627
+    ],
+    [
+     "2:Page 4",
+     31404,
+     0
+    ],
+    [
+     "2:Page 5",
+     31404,
+     0
+    ],
+    [
+     "2:Page 2",
+     34076,
+     34060
+    ],
+    [
+     "2:Page 1",
+     34640,
+     34587.800000000745
+    ],
+    [
+     "2:Page 4",
+     36780,
+     36776.09999999963
+    ],
+    [
+     "2:Page 5",
+     37568,
+     37564.699999999255
+    ],
+    [
+     "2:Page 3",
+     37744,
+     37742.40000000037
+    ],
+    [
+     "2:Page 6",
+     39136,
+     39132.300000000745
+    ]
+   ],
+   "reloadMs": 0,
+   "profile": "Poor connection",
+   "iteration": 0,
+   "mode": "scroll",
+   "cache": "warm"
+  }
+ ],
+ "fixtures": {
+  "Benchmark Ch01.cbz": {
+   "bytes": [
+    193942,
+    193868,
+    213010,
+    212673,
+    201996,
+    199539,
+    193115,
+    226892,
+    181638,
+    207788
+   ],
+   "sha256": "c39d789e7df1bfa580e49fb7f6d15bc0f2b591961e57489f6716f090da179f8e"
+  },
+  "Benchmark Ch02.cbz": {
+   "bytes": [
+    186820,
+    198963,
+    207002,
+    215446,
+    204323,
+    203577,
+    176810,
+    201964,
+    200522,
+    200635
+   ],
+   "sha256": "6ae17b67752a1f6a536070b2a9dad0182c4cb407e84b142bf0d7a22538feca23"
+  }
+ },
+ "browser": "159.0.8154.59",
+ "kernel": "6.18.33.2-microsoft-standard-WSL2"
+}

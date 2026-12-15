@@ -8,6 +8,8 @@ From the repository root on Windows 11, after setup, run
 
 The default creates a new timestamped directory under `tmp`, prints its location, checkpoints `raw.json` after each journey and writes `report.md`. An exception exits nonzero. Treat incomplete runs as diagnostic data. The checked-in [findings](baseline/findings.md), [baseline](baseline/report.md) and [raw data](baseline/raw.json) are separate from new runs.
 
+See the [reader update results](reader-update/findings.md) for the first comparison, including the slower rapid jumps on constrained connections.
+
 ## One-time setup
 
 Use a trusted checkout. The harness invokes a short privileged network setup in the WSL distribution named Ubuntu. It needs WSL2 with localhost forwarding, a non-root default account, Linux Python 3.12+ with os.unshare, iproute2 with netem seed support, ethtool and kernel netem support. The baseline used Python 3.14 in Ubuntu. On Windows install Python 3.14, Git, Node 24, Go 1.24.4 or newer and Google Chrome stable. The host needs access to the dependency registries for initial installs.
@@ -29,9 +31,20 @@ python -B perf/report.py tmp/candidate --compare perf/baseline/raw.json
 
 The second command regenerates the candidate Markdown with matched median differences. It requires identical fixtures, viewport, network definitions and journey configuration. Check the environment, source status and matched cells before attributing differences to code. Rerun noisy changes. For a quick smoke test append `--profiles Localhost --iterations 1` to the run command. Increase iterations for tail analysis. At three iterations each cell contains only 18 sequential inputs and three chapter transitions.
 
+## Additional reader checks
+
+After setup, run the functional checks and the slower-paced scenario separately.
+
+```powershell
+tmp/reader-perf-env/Scripts/python.exe -B perf/reader_checks.py
+.\perf\benchmark.ps1 --profiles "Poor connection" --iterations 1 --dwell-ms 3000
+```
+
+The functional checks exercise a resumed page, right-to-left navigation, a narrow scroll viewport, failed and unresponsive preferences, and one missing JavaScript bundle. They intercept requests and are excluded from timings. The second command changes the pause between sequential inputs and before each burst and chapter switch. The burst interval remains 60 ms. Compare only like-for-like dwell times when testing code revisions.
+
 ## Reproduce the font failure experiment
 
-After the first benchmark run, execute `tmp/reader-perf-env/Scripts/python.exe -B perf/font_probe.py` from the repository root. See `tmp/font-probe.json` for the new observations and [the saved diagnostic](baseline/font-probe.json) for the original observations. The probe uses the same LAN setup and runs four combinations of stylesheet availability in each of four browser passes. Playwright answers Google Fonts CSS requests locally with either an empty successful stylesheet or a simulated DNS failure. It records asset errors and recovery navigations. Routing changes browser cache behavior, so use this probe only to identify the trigger. The cold and warm labels indicate pass order here. The probe checks the original CSS import pattern and needs updating if the font declaration changes.
+After the first benchmark run, execute `tmp/reader-perf-env/Scripts/python.exe -B perf/font_probe.py` from the repository root. See `tmp/font-probe.json` for the new observations and [the saved diagnostic](baseline/font-probe.json) for the original observations. The probe uses the same LAN setup and runs four combinations of stylesheet availability in each of four browser passes. Playwright answers Google Fonts CSS requests locally with either an empty successful stylesheet or a simulated DNS failure. It records asset errors and recovery navigations. Routing changes browser cache behavior, so use this probe only to identify the trigger. The cold and warm labels indicate pass order here. The updated reader should record `importRequested=false` and zero reloads throughout. The old import used semicolon-separated weights, unlike the remaining HTML links.
 
 ## What runs
 

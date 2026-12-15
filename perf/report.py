@@ -98,6 +98,17 @@ def delivery(rows):
     return earlier / len(rows), slow, waiting, total
 
 
+def journey_summary(rows):
+    elapsed = [r["reloadMs"] + r["events"][-1]["end"] for r in rows]
+    turns = values(rows, "turn")
+    return [
+        f"{mean(elapsed)/1000:.2f}",
+        *(str(round(mean(values(rows, k)))) for k in ("first", "turn", "rapid", "switch")),
+        f"{sum(t >= 250 for t in turns)}/{len(turns)}",
+        str(round(mean(traffic(r)[2] for r in rows)/1024)),
+    ]
+
+
 def report(directory, previous=None):
     d = json.loads((directory / "raw.json").read_text(encoding="utf8"))
     groups = group(d)
@@ -107,6 +118,7 @@ def report(directory, previous=None):
         f"Commit `{d['commit']}` · {d['started']} · {len(d['runs'])} journeys",
         f"{d['host']} · WSL {d['kernel']} · {d['cpu']} · {d['threads']} threads · {d['ram'] / 2**30:.1f} GiB",
         f"Chrome {d['browser']} · Node {d['node']} · {d['go']} · Python {d['python']}",
+        f"Page dwell {d['config']['dwell']} ms · burst interval {d['config']['interval']} ms",
         "",
         "## Reader latency in milliseconds",
         "",
@@ -203,8 +215,8 @@ def report(directory, previous=None):
         "",
         (
             "Later pages counts how many chapter-one images on average completed before page one. "
-            "Only the last nonempty response per page counts. A slow turn takes at least the scripted "
-            "250 ms dwell. Overlap means the target response ended during that slow turn."
+            "Only the last nonempty response per page counts. A slow turn takes at least "
+            "250 ms. Overlap means the target response ended during that slow turn."
         ),
         "",
         "|Profile / mode / cache|Later pages|Slow turns / total|Overlap|",
@@ -251,6 +263,23 @@ def report(directory, previous=None):
             if old[k] != d[k]:
                 raise ValueError(f"Incompatible {k}")
         ref = group(old)
+        lines += [
+            "",
+            "## Journey comparison",
+            "",
+            f"Previous Chrome {old['browser']} at `{old['commit']}`. Current Chrome {d['browser']}.",
+            "Means across matched modes and visits. Journey includes scripted pauses through the first visible page of the next chapter. Traffic includes the settling period. Stalls are sequential turns of at least 250 ms.",
+            "",
+            "|Profile|Run|Journeys|Journey s|First ms|Turn ms|Burst ms|Switch ms|Stalls|KiB|",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for name in d["profiles"]:
+            keys = [k for k in groups if k in ref and k[0] == name]
+            if not keys:
+                continue
+            for label, source in (("Previous", ref), ("Current", groups)):
+                rows = [r for k in keys for r in source[k]]
+                lines.append(f"|{name}|{label}|{len(rows)}|" + "|".join(journey_summary(rows)) + "|")
         lines += [
             "",
             "## Median change in ms versus " + old["commit"],

@@ -1,0 +1,186 @@
+{
+  "commit": "39d93f5dc9fd7fb8aac6c6a2d887299a3a541c7b",
+  "iterations": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "network": {
+    "LAN": {
+      "qdisc": "qdisc netem 800f: root refcnt 2 limit 1000 delay 2.5ms rate 100Mbit seed 827\n",
+      "stats": "qdisc netem 800f: root refcnt 2 limit 1000 delay 2.5ms rate 100Mbit seed 827\n Sent 39183250 bytes 35085 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 396b 6p requeues 0\n"
+    }
+  },
+  "runs": [
+    {
+      "observations": [
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "paged",
+      "cache": "cold"
+    },
+    {
+      "observations": [
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "paged",
+      "cache": "warm"
+    },
+    {
+      "observations": [
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "scroll",
+      "cache": "cold"
+    },
+    {
+      "observations": [
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": false,
+          "reloads": 0,
+          "failedStylesheets": []
+        },
+        {
+          "importRequested": false,
+          "failImport": false,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        },
+        {
+          "importRequested": false,
+          "failImport": true,
+          "failLinks": true,
+          "reloads": 0,
+          "failedStylesheets": [
+            "/css2",
+            "/css2"
+          ]
+        }
+      ],
+      "profile": "LAN",
+      "iteration": 0,
+      "mode": "scroll",
+      "cache": "warm"
+    }
+  ],
+  "browser": "159.0.8154.59",
+  "kernel": "6.18.33.2-microsoft-standard-WSL2"
+}

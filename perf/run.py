@@ -205,11 +205,15 @@ def profile(browser, work, name, data, save, measure=journey):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iterations", type=int, default=3)
+    parser.add_argument("--dwell-ms", type=int, default=250, help="Pause after a visible page")
     parser.add_argument(
         "--out", type=Path, default=ROOT / "tmp" / time.strftime("perf-%Y%m%d-%H%M%S")
     )
     parser.add_argument("--profiles", nargs="+", choices=PROFILES, default=list(PROFILES))
     args = parser.parse_args()
+    if args.iterations < 1 or args.dwell_ms < 0:
+        parser.error("Use positive iterations and a nonnegative dwell time")
+    CONFIG["dwell"] = args.dwell_ms
     os.chdir(ROOT)
     (ROOT / "tmp").mkdir(exist_ok=True)
     if args.out.exists() and any(args.out.iterdir()):
