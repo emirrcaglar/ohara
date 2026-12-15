@@ -7,16 +7,61 @@ function reader(initial = 0) {
   const current = ref(initial)
   const scroll = ref(false)
   const ready = ref(false)
+  const onReaderIdle = vi.fn()
   const wrapper = mount(
     defineComponent({
       setup: () => useReaderPageLoading(current, ref(20), scroll, ready, (n) => '/page/' + n),
       render: () => null,
     }),
+    { global: { provide: { onReaderIdle } } },
   )
-  return { current, scroll, ready, wrapper }
+  return { current, scroll, ready, wrapper, onReaderIdle }
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('opens the existing window only after the visible scroll image settles', async () => {
+  const { scroll, ready, wrapper, onReaderIdle } = reader()
+  scroll.value = ready.value = true
+  await nextTick()
+  const { scrollStarted, finishScrollPage } = wrapper.vm
+  expect([...scrollStarted]).toEqual([0, 1, 2])
+  finishScrollPage(0)
+  expect([...scrollStarted]).toEqual([0, 1, 2, 3, 4, 5])
+  for (const page of [2, 3, 4, 5]) finishScrollPage(page)
+  expect(onReaderIdle).not.toHaveBeenCalled()
+  finishScrollPage(1)
+  expect(onReaderIdle).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+
+it('keeps the transfer for a rapid destination when changing direction', async () => {
+  const resolve = new Map<string, () => void>()
+  const fetch = vi.fn(
+    (url: string) =>
+      new Promise((done) =>
+        resolve.set(url, () => done({ ok: true, blob: async () => new Blob() })),
+      ),
+  )
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() })
+  const { current, ready, wrapper } = reader()
+  ready.value = true
+  await nextTick()
+  resolve.get('/page/0')!()
+  await flushPromises()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([0, 1, 2, 3, 4, 5].map((n) => '/page/' + n))
+  for (const page of [1, 2, 3, 2]) {
+    current.value = page
+    await nextTick()
+  }
+  expect(fetch).toHaveBeenCalledTimes(6)
+  resolve.get('/page/2')!()
+  await flushPromises()
+  expect(wrapper.vm.getPageSrc(2)).toBe('blob:test')
+  expect(fetch.mock.calls[6]?.[0]).toBe('/page/6')
+  wrapper.unmount()
+})
 
 it('waits for preferences, then assigns native scroll images once, including on resume', async () => {
   const fetch = vi.fn()

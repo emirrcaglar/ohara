@@ -1,8 +1,9 @@
-import { onBeforeUnmount, onMounted, ref, shallowReactive, watch, type Ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref, shallowReactive, watch, type Ref } from 'vue'
 
 const PREFETCH_AHEAD = 5
 const PREFETCH_BEHIND = 5
-const TRANSFER_LIMIT = 3
+const VISIBLE_PENDING_LIMIT = 3
+const VISIBLE_READY_LIMIT = 5
 
 interface BufferedPage {
   url: string
@@ -18,6 +19,7 @@ export function useReaderPageLoading(
   modeReady: Ref<boolean>,
   getPageUrl: (page: number) => string,
 ) {
+  const onReaderIdle = inject<() => void>('onReaderIdle')
   const showPageSkeleton = ref(false)
   const isMobile = ref(window.innerWidth < 768)
   const bufferedPages = shallowReactive(new Map<number, BufferedPage>())
@@ -100,18 +102,25 @@ export function useReaderPageLoading(
     // Always admit the visible page, even on a jump with a full window.
     // Reuse an in-flight transfer and limit how many neighbors can compete.
     void loadPage(currentPage.value)
+    // Keep capacity for the current page until it arrives. Then let the existing
+    // window advance while the reader is looking at it, before the next input.
+    const waiting = scrollReading.value
+      ? scrollPending.has(currentPage.value)
+      : !getPageSrc(currentPage.value)
+    const limit = waiting ? VISIBLE_PENDING_LIMIT : VISIBLE_READY_LIMIT
     let pending = scrollReading.value
       ? scrollPending.size
       : Array.from(bufferedPages.values()).filter((entry) => !entry.src).length
     for (let offset = 1; offset <= Math.max(PREFETCH_AHEAD, PREFETCH_BEHIND); offset++) {
       for (const page of [currentPage.value + offset, currentPage.value - offset]) {
-        if (pending >= TRANSFER_LIMIT) return
+        if (pending >= limit) return
         if (!isPageInPrefetchWindow(page)) continue
         if (scrollReading.value ? scrollStarted.has(page) : bufferedPages.has(page)) continue
         void loadPage(page)
         pending++
       }
     }
+    if (!pending) onReaderIdle?.()
   }
 
   function getPageSrc(page: number) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Sidebar from './components/Sidebar.vue'
 import TopBar from './components/TopBar.vue'
@@ -15,15 +15,11 @@ watch(
 )
 const sidebarOpen = ref(false)
 const route = useRoute()
-// On direct reader entry, give the first image a head start over the avatar.
+// On direct reader entry, let the page transfers drain before the large avatar.
 const avatarReady = ref(false)
-function onContentImage(event: Event) {
-  if (avatarReady.value) return
-  const image = event.target
-  if (image instanceof HTMLImageElement && image.getAttribute('fetchpriority') === 'high') {
-    avatarReady.value = true
-  }
-}
+provide('onReaderIdle', () => {
+  avatarReady.value = true
+})
 
 watch(
   () => route.matched,
@@ -65,16 +61,18 @@ watch(
         @click="sidebarOpen = false"
       ></div>
 
-      <Sidebar :open="sidebarOpen" :avatar-ready="avatarReady" @close="sidebarOpen = false" />
+      <Sidebar
+        :open="sidebarOpen"
+        :avatar-ready="avatarReady"
+        @focusin="avatarReady = true"
+        @pointerenter="avatarReady = true"
+        @close="sidebarOpen = false"
+      />
 
       <main class="md:ml-64 flex h-dvh flex-col bg-surface">
         <TopBar @toggleSidebar="sidebarOpen = !sidebarOpen" />
 
-        <div
-          class="flex-1 min-h-0 flex flex-col overflow-clip"
-          @load.capture="onContentImage"
-          @error.capture="onContentImage"
-        >
+        <div class="flex-1 min-h-0 flex flex-col overflow-clip">
           <RouterView :key="route.path === '/reader' ? String(route.query.manga) : undefined" />
         </div>
       </main>
