@@ -125,7 +125,7 @@ func (db *DB) BindLANAccount(server string, userID int64) error {
 
 func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
 	rows, err := db.Query(`SELECT fingerprint, filename, page_count, page, read_at, display_page FROM lan_history
-		WHERE user_id = ? ORDER BY read_at DESC LIMIT 24`, userID)
+		WHERE user_id = ? AND hidden = 0 ORDER BY read_at DESC LIMIT 24`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +140,11 @@ func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
 		result = append(result, entry)
 	}
 	return result, rows.Err()
+}
+
+func (db *DB) HideLANHistory(userID int64, fingerprint string) error {
+	_, err := db.Exec(`UPDATE lan_history SET hidden = 1 WHERE user_id = ? AND fingerprint = ?`, userID, fingerprint)
+	return err
 }
 
 func (db *DB) HasLANHistory(pageCount int) (bool, error) {
@@ -211,7 +216,7 @@ func mergeMangaProgress(tx *sql.Tx, userID, id int64, incoming *ReadingProgress)
 		return current, nil
 	}
 	_, err = tx.Exec(`INSERT INTO manga_progress (user_id, manga_id, page, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at`,
+		ON CONFLICT(user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at, hidden_from_home = 0`,
 		userID, id, latest.Page, latest.ReadAt.UTC())
 	return latest, err
 }
@@ -254,7 +259,7 @@ func (db *DB) ExchangeLANProgress(userID, hostedID int64, chapter LANChapter) (*
 		_, err = tx.Exec(`INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, read_at, display_page)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, fingerprint) DO UPDATE SET filename = excluded.filename, page_count = excluded.page_count,
-			page = excluded.page, read_at = excluded.read_at, display_page = excluded.display_page`, userID,
+			page = excluded.page, read_at = excluded.read_at, display_page = excluded.display_page, hidden = 0`, userID,
 			chapter.Fingerprint, chapter.Filename, chapter.PageCount, latest.Page, latest.ReadAt.UTC(), chapter.DisplayPage)
 	} else if current != nil && chapter.DisplayPage != nil && chapter.Progress != nil &&
 		current.Page == chapter.Progress.Page && current.ReadAt.Equal(chapter.Progress.ReadAt) {

@@ -47,6 +47,21 @@ func (h *FolderHandler) HandleFolderList(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if parentID != nil && *parentID < 0 && !h.LAN {
+		if user := GetUser(r.Context()); user != nil {
+			if vf, found := h.findVirtualFolder(user.ID, *parentID); found {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(FolderListResponse{
+					Items: []FolderResponse{},
+					Path:  []FolderResponse{vf},
+				})
+				return
+			}
+		}
+		http.Error(w, "Folder not found", http.StatusNotFound)
+		return
+	}
+
 	items, err := h.DB.ListFolderChildren(parentID)
 	if err != nil {
 		if h.Log != nil {
@@ -72,9 +87,16 @@ func (h *FolderHandler) HandleFolderList(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	visible := h.visibleFolders(items)
+	if parentID == nil && !h.LAN {
+		if user := GetUser(r.Context()); user != nil {
+			visible = h.mergeDeviceFolders(user.ID, visible)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(FolderListResponse{
-		Items: h.visibleFolders(items),
+		Items: visible,
 		Path:  folderRowsToResponse(path),
 	})
 }
@@ -89,11 +111,88 @@ func (h *FolderHandler) HandleFolderAll(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	visible := h.visibleFolders(items)
+	if !h.LAN {
+		if user := GetUser(r.Context()); user != nil {
+			visible = h.mergeDeviceFolders(user.ID, visible)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(FolderListResponse{
-		Items: h.visibleFolders(items),
+		Items: visible,
 		Path:  []FolderResponse{},
 	})
+}
+
+func (h *FolderHandler) mergeDeviceFolders(userID int64, folders []FolderResponse) []FolderResponse {
+	deviceRows, err := h.DB.ListUserDeviceManga(userID)
+	if err != nil || len(deviceRows) == 0 {
+		return folders
+	}
+	hostedFPs, _ := h.DB.HostedFingerprints()
+	hostedFPSet := make(map[string]struct{}, len(hostedFPs))
+	for _, fp := range hostedFPs {
+		hostedFPSet[fp] = struct{}{}
+	}
+
+	rootIdxByName := make(map[string]int)
+	for i, f := range folders {
+		if f.ParentID == nil {
+			rootIdxByName[strings.ToLower(strings.TrimSpace(f.Name))] = i
+		}
+	}
+
+	seenFP := make(map[string]struct{})
+	virtualCounts := make(map[int64]int)
+	virtualNames := make(map[int64]string)
+	var virtualOrder []int64
+
+	for _, dm := range deviceRows {
+		if _, isHosted := hostedFPSet[dm.Fingerprint]; isHosted {
+			continue
+		}
+		if _, dup := seenFP[dm.Fingerprint]; dup {
+			continue
+		}
+		seenFP[dm.Fingerprint] = struct{}{}
+
+		series := strings.TrimSpace(dm.SeriesTitle)
+		if series == "" {
+			continue
+		}
+		key := strings.ToLower(series)
+		if idx, ok := rootIdxByName[key]; ok {
+			folders[idx].ObjectCount++
+			continue
+		}
+		vid := db.VirtualFolderID(series)
+		if _, exists := virtualNames[vid]; !exists {
+			virtualNames[vid] = series
+			virtualOrder = append(virtualOrder, vid)
+		}
+		virtualCounts[vid]++
+	}
+
+	for _, vid := range virtualOrder {
+		folders = append(folders, FolderResponse{
+			ID:          vid,
+			ParentID:    nil,
+			Name:        virtualNames[vid],
+			ObjectCount: virtualCounts[vid],
+		})
+	}
+	return folders
+}
+
+func (h *FolderHandler) findVirtualFolder(userID, targetID int64) (FolderResponse, bool) {
+	all := h.mergeDeviceFolders(userID, []FolderResponse{})
+	for _, f := range all {
+		if f.ID == targetID {
+			return f, true
+		}
+	}
+	return FolderResponse{}, false
 }
 
 func (h *FolderHandler) visibleFolders(items []db.FolderRow) []FolderResponse {
@@ -281,7 +380,7 @@ func parseOptionalInt64(value string) (*int64, bool) {
 		return nil, true
 	}
 	id, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || id <= 0 {
+	if err != nil || id == 0 {
 		return nil, false
 	}
 	return &id, true

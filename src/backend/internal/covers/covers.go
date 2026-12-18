@@ -57,6 +57,68 @@ func (c *Cache) Open(path string) (*os.File, error) {
 	return os.Open(filepath.Join(c.dir, key+".jpg"))
 }
 
+// OpenDeviceCover opens a cached JPEG thumbnail for a synced device chapter by fingerprint.
+func (c *Cache) OpenDeviceCover(fingerprint string) (*os.File, error) {
+	if fingerprint == "" {
+		return nil, os.ErrNotExist
+	}
+	return os.Open(filepath.Join(c.dir, "device-"+fingerprint+".jpg"))
+}
+
+// SaveDeviceCover compresses and caches a device chapter cover by fingerprint.
+// Returns the cached JPEG bytes on success.
+func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) {
+	if fingerprint == "" || len(raw) == 0 || len(raw) > maxEncodedBytes {
+		return nil, fmt.Errorf("invalid cover payload")
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxPixels {
+		return nil, fmt.Errorf("cover exceeds pixel limit")
+	}
+	source, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	width, height := config.Width, config.Height
+	if width > maxWidth {
+		height = max(1, height*maxWidth/width)
+		width = maxWidth
+	}
+	if height > maxHeight {
+		width = max(1, width*maxHeight/height)
+		height = maxHeight
+	}
+	thumbnail := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(thumbnail, thumbnail.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+	xdraw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), source, source.Bounds(), draw.Over, nil)
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, thumbnail, &jpeg.Options{Quality: 75}); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(c.dir, 0755); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(c.dir, "device-cover-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(encoded.Bytes()); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(file.Name(), filepath.Join(c.dir, "device-"+fingerprint+".jpg")); err != nil {
+		return nil, err
+	}
+	return encoded.Bytes(), nil
+}
+
 // Generate is called by the single background worker. Publication is atomic so
 // concurrent HTTP requests see either the original or a complete JPEG.
 func (c *Cache) Generate(path string) error {

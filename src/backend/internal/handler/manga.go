@@ -2,16 +2,20 @@ package handler
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"ohara/src/internal/covers"
 	"ohara/src/internal/db"
+	"ohara/src/internal/devicesync"
 	"ohara/src/internal/logger"
 	"ohara/src/internal/media/manga"
 )
@@ -20,7 +24,15 @@ type MangaHandler struct {
 	DB             *db.DB
 	Log            *logger.Logger
 	Covers         *covers.Cache
+	Hub            *devicesync.Hub
 	OpenLANArchive func(int64) (*manga.Archive, error)
+}
+
+type MangaSource struct {
+	Type       string `json:"type"`
+	DeviceID   *int64 `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+	Online     bool   `json:"online"`
 }
 
 func (h *MangaHandler) mangaByID(idStr string) (*db.MangaRow, int, error) {
@@ -47,24 +59,147 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := make([]MangaResponse, 0, len(records))
+	var hostedByFP map[string]int
+	if h.Hub != nil {
+		hostedByFP = make(map[string]int)
+	}
+	hostedFPs, _ := h.DB.HostedFingerprints()
+
 	for _, m := range records {
 		page := 0
 		if m.UpdatedAt != nil {
 			page = h.displayPage(&m, m.Progress)
 		}
-		items = append(items, MangaResponse{
-			ID:            m.ID,
-			FolderID:      m.FolderID,
-			Title:         m.Title,
-			SeriesTitle:   m.SeriesTitle,
-			FileName:      filepath.Base(m.Path),
-			Metadata:      m.Metadata,
-			ParserVersion: m.ParserVersion,
-			PageCount:     m.PageCount,
-			CurrentPage:   page,
-			UpdatedAt:     m.UpdatedAt,
-			FileExtension: filepath.Ext(m.Path),
-		})
+		onlineTrue := true
+		item := MangaResponse{
+			ID:             m.ID,
+			FolderID:       m.FolderID,
+			Title:          m.Title,
+			SeriesTitle:    m.SeriesTitle,
+			FileName:       filepath.Base(m.Path),
+			Metadata:       m.Metadata,
+			ParserVersion:  m.ParserVersion,
+			PageCount:      m.PageCount,
+			CurrentPage:    page,
+			UpdatedAt:      m.UpdatedAt,
+			HiddenFromHome: m.HiddenFromHome,
+			FileExtension:  filepath.Ext(m.Path),
+		}
+		if h.Hub != nil {
+			item.Online = &onlineTrue
+			item.Sources = []MangaSource{{Type: "server", Online: true}}
+			if fp := hostedFPs[m.ID]; fp != "" {
+				item.Fingerprint = fp
+				hostedByFP[fp] = len(items)
+			}
+		}
+		items = append(items, item)
+	}
+
+	if h.Hub != nil {
+		deviceRows, err := h.DB.ListUserDeviceManga(user.ID)
+		if err != nil {
+			http.Error(w, "Failed to load device library", http.StatusInternalServerError)
+			return
+		}
+		if len(deviceRows) > 0 {
+			onlineDevices := h.Hub.OnlineDevices()
+			rootFolders, _ := h.DB.ListFolderChildren(nil)
+			rootByName := make(map[string]int64, len(rootFolders))
+			for _, f := range rootFolders {
+				rootByName[strings.ToLower(strings.TrimSpace(f.Name))] = f.ID
+			}
+
+			type group struct {
+				rows []db.DeviceMangaRow
+			}
+			var fpOrder []string
+			groups := make(map[string]*group)
+			for _, dm := range deviceRows {
+				g, ok := groups[dm.Fingerprint]
+				if !ok {
+					g = &group{}
+					groups[dm.Fingerprint] = g
+					fpOrder = append(fpOrder, dm.Fingerprint)
+				}
+				g.rows = append(g.rows, dm)
+			}
+
+			for _, fp := range fpOrder {
+				g := groups[fp]
+				if idx, exists := hostedByFP[fp]; exists {
+					for _, dm := range g.rows {
+						devID := dm.DeviceID
+						items[idx].Sources = append(items[idx].Sources, MangaSource{
+							Type:       "device",
+							DeviceID:   &devID,
+							DeviceName: dm.DeviceName,
+							Online:     onlineDevices[dm.DeviceID],
+						})
+					}
+					continue
+				}
+
+				best := g.rows[0]
+				anyOnline := onlineDevices[best.DeviceID]
+				sources := make([]MangaSource, 0, len(g.rows))
+				for _, dm := range g.rows {
+					isOn := onlineDevices[dm.DeviceID]
+					if isOn && !anyOnline {
+						best = dm
+						anyOnline = true
+					}
+					devID := dm.DeviceID
+					sources = append(sources, MangaSource{
+						Type:       "device",
+						DeviceID:   &devID,
+						DeviceName: dm.DeviceName,
+						Online:     isOn,
+					})
+				}
+
+				var folderID *int64
+				if trimmed := strings.TrimSpace(best.SeriesTitle); trimmed != "" {
+					if existingID, ok := rootByName[strings.ToLower(trimmed)]; ok {
+						id := existingID
+						folderID = &id
+					} else {
+						vid := db.VirtualFolderID(trimmed)
+						folderID = &vid
+					}
+				}
+
+				page := 0
+				if best.UpdatedAt != nil {
+					if best.DisplayPage != nil {
+						page = *best.DisplayPage
+					} else {
+						page = best.Progress
+					}
+				}
+				devID := best.DeviceID
+				isOnline := anyOnline
+				items = append(items, MangaResponse{
+					ID:             -best.ID,
+					FolderID:       folderID,
+					Title:          best.Title,
+					SeriesTitle:    best.SeriesTitle,
+					FileName:       best.Filename,
+					Metadata:       best.Metadata,
+					ParserVersion:  best.ParserVersion,
+					PageCount:      best.PageCount,
+					CurrentPage:    page,
+					UpdatedAt:      best.UpdatedAt,
+					HiddenFromHome: best.HiddenFromHome,
+					FileExtension:  filepath.Ext(best.Filename),
+					DeviceID:       &devID,
+					DeviceName:     best.DeviceName,
+					Online:         &isOnline,
+					Fingerprint:    best.Fingerprint,
+					Sources:        sources,
+				})
+			}
+		}
 	}
 
 	response := MangaLibraryResponse{
@@ -77,17 +212,23 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 }
 
 type MangaResponse struct {
-	SeriesTitle   string          `json:"seriesTitle"`
-	FileName      string          `json:"fileName"`
-	Metadata      *manga.Metadata `json:"metadata"`
-	ParserVersion string          `json:"parserVersion"`
-	ID            int64           `json:"id"`
-	FolderID      *int64          `json:"folderId"`
-	Title         string          `json:"title"`
-	PageCount     int             `json:"pageCount"`
-	CurrentPage   int             `json:"currentPage"`
-	FileExtension string          `json:"fileExtension"`
-	UpdatedAt     *time.Time      `json:"updatedAt"`
+	SeriesTitle    string          `json:"seriesTitle"`
+	FileName       string          `json:"fileName"`
+	Metadata       *manga.Metadata `json:"metadata"`
+	ParserVersion  string          `json:"parserVersion"`
+	ID             int64           `json:"id"`
+	FolderID       *int64          `json:"folderId"`
+	Title          string          `json:"title"`
+	PageCount      int             `json:"pageCount"`
+	CurrentPage    int             `json:"currentPage"`
+	FileExtension  string          `json:"fileExtension"`
+	UpdatedAt      *time.Time      `json:"updatedAt"`
+	HiddenFromHome bool            `json:"hiddenFromHome,omitempty"`
+	DeviceID       *int64          `json:"deviceId,omitempty"`
+	DeviceName     string          `json:"deviceName,omitempty"`
+	Online         *bool           `json:"online,omitempty"`
+	Fingerprint    string          `json:"fingerprint,omitempty"`
+	Sources        []MangaSource   `json:"sources,omitempty"`
 }
 
 type MangaLibraryResponse struct {
@@ -99,23 +240,173 @@ type MediaFolderUpdateRequest struct {
 	FolderID *int64 `json:"folderId"`
 }
 
+func (h *MangaHandler) deviceMangaByID(r *http.Request, id int64) (*db.DeviceMangaRow, int, error) {
+	if h.Hub == nil || id >= 0 {
+		return nil, http.StatusNotFound, fmt.Errorf("manga not found")
+	}
+	user := GetUser(r.Context())
+	if user == nil {
+		return nil, http.StatusUnauthorized, fmt.Errorf("unauthorized")
+	}
+	dm, err := h.DB.GetUserDeviceMangaByID(user.ID, -id)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	if dm == nil {
+		return nil, http.StatusNotFound, fmt.Errorf("manga not found")
+	}
+	return dm, 0, nil
+}
+
+func (h *MangaHandler) fetchDevicePage(ctx context.Context, userID int64, dm *db.DeviceMangaRow, page int) (devicesync.PageResult, int, error) {
+	if h.Hub == nil {
+		return devicesync.PageResult{}, http.StatusServiceUnavailable, devicesync.ErrDeviceOffline
+	}
+	candidates := []int64{dm.DeviceID}
+	if others, err := h.DB.DeviceIDsForFingerprint(userID, dm.Fingerprint); err == nil {
+		for _, id := range others {
+			if id != dm.DeviceID {
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	var lastErr error
+	for _, devID := range candidates {
+		if !h.Hub.IsOnline(devID) {
+			continue
+		}
+		res, err := h.Hub.FetchPage(ctx, devID, dm.Fingerprint, page)
+		if err != nil {
+			lastErr = err
+			if errors.Is(err, devicesync.ErrDeviceOffline) {
+				continue
+			}
+			if errors.Is(err, devicesync.ErrRequestTimedOut) {
+				return devicesync.PageResult{}, http.StatusGatewayTimeout, err
+			}
+			return devicesync.PageResult{}, http.StatusBadGateway, err
+		}
+		if res.Status != http.StatusOK {
+			if res.Status == http.StatusNotFound && len(candidates) > 1 {
+				lastErr = fmt.Errorf("%s", res.Error)
+				continue
+			}
+			return res, res.Status, fmt.Errorf("%s", res.Error)
+		}
+		return res, http.StatusOK, nil
+	}
+	if lastErr != nil {
+		return devicesync.PageResult{}, http.StatusServiceUnavailable, lastErr
+	}
+	return devicesync.PageResult{}, http.StatusServiceUnavailable, devicesync.ErrDeviceOffline
+}
+
 func (h *MangaHandler) HandleMangaPage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	pageIndex, err := strconv.Atoi(r.PathValue("page"))
+	if err != nil || pageIndex < 0 {
+		http.Error(w, "Invalid page number", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if pageIndex >= dm.PageCount {
+			http.Error(w, "Page not found", http.StatusNotFound)
+			return
+		}
+		user := GetUser(r.Context())
+		res, status, err := h.fetchDevicePage(r.Context(), user.ID, dm, pageIndex)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		w.Header().Set("Content-Type", res.ContentType)
+		w.Header().Set("Cache-Control", "private, no-transform")
+		w.Header().Set("X-Ohara-Representation", "original")
+		w.Header().Set("Content-Length", strconv.Itoa(len(res.Data)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = w.Write(res.Data)
+		return
+	}
 
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
 	}
-
-	pageIndex, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || pageIndex < 0 {
-		http.Error(w, "Invalid page number", http.StatusBadRequest)
-		return
-	}
 	h.serveMangaPage(w, r, m, pageIndex, "private, no-transform")
 }
 
 func (h *MangaHandler) HandleMangaCover(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if h.Covers != nil {
+			if file, err := h.Covers.OpenDeviceCover(dm.Fingerprint); err == nil {
+				defer file.Close()
+				if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					w.Header().Set("Content-Type", "image/jpeg")
+					w.Header().Set("Cache-Control", "private, no-cache, no-transform")
+					w.Header().Set("ETag", strconv.Quote(info.Name()))
+					w.Header().Set("X-Ohara-Representation", "compressed")
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+					return
+				}
+			}
+		}
+		user := GetUser(r.Context())
+		res, status, err := h.fetchDevicePage(r.Context(), user.ID, dm, 0)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if h.Covers != nil {
+			if thumb, err := h.Covers.SaveDeviceCover(dm.Fingerprint, res.Data); err == nil {
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Cache-Control", "private, no-cache, no-transform")
+				w.Header().Set("X-Ohara-Representation", "compressed")
+				w.Header().Set("Content-Length", strconv.Itoa(len(thumb)))
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(thumb)
+				}
+				return
+			}
+		}
+		w.Header().Set("Content-Type", res.ContentType)
+		w.Header().Set("Cache-Control", "private, no-store, no-transform")
+		w.Header().Set("X-Ohara-Representation", "original")
+		w.Header().Set("Content-Length", strconv.Itoa(len(res.Data)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(res.Data)
+		}
+		return
+	}
+
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), status)
@@ -245,14 +536,42 @@ func (h *MangaHandler) HandleMangaFolderUpdate(w http.ResponseWriter, r *http.Re
 }
 
 func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	pageIndex, err := strconv.Atoi(r.PathValue("page"))
+	if err != nil || pageIndex < 0 {
+		http.Error(w, "Invalid page number", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if pageIndex >= dm.PageCount {
+			http.Error(w, "Invalid page number", http.StatusBadRequest)
+			return
+		}
+		user := GetUser(r.Context())
+		if err := h.DB.UpsertDeviceMangaProgress(user.ID, dm, pageIndex); err != nil {
+			http.Error(w, "Failed to save progress", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
 	}
 
-	pageIndex, err := strconv.Atoi(r.PathValue("page"))
-	if err != nil || pageIndex < 0 || (h.OpenLANArchive != nil && pageIndex >= m.PageCount) {
+	if h.OpenLANArchive != nil && pageIndex >= m.PageCount {
 		http.Error(w, "Invalid page number", http.StatusBadRequest)
 		return
 	}
@@ -277,7 +596,99 @@ func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *MangaHandler) HandleHideMangaFromHome(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if err := h.DB.HideLANHistory(GetUser(r.Context()).ID, dm.Fingerprint); err != nil {
+			http.Error(w, "Failed to remove chapter from Home", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := h.DB.HideMangaFromHome(GetUser(r.Context()).ID, id); err != nil {
+		http.Error(w, "Failed to remove chapter from Home", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		user := GetUser(r.Context())
+		chapters := h.seriesChaptersForDevice(user.ID, dm)
+		page := 0
+		if dm.UpdatedAt != nil {
+			if dm.DisplayPage != nil {
+				page = *dm.DisplayPage
+			} else {
+				page = dm.Progress
+			}
+		}
+		online := false
+		if ids, err := h.DB.DeviceIDsForFingerprint(user.ID, dm.Fingerprint); err == nil {
+			for _, devID := range ids {
+				if h.Hub.IsOnline(devID) {
+					online = true
+					break
+				}
+			}
+		}
+		var folderID *int64
+		if trimmed := strings.TrimSpace(dm.SeriesTitle); trimmed != "" {
+			if roots, err := h.DB.ListFolderChildren(nil); err == nil {
+				for _, f := range roots {
+					if strings.EqualFold(strings.TrimSpace(f.Name), trimmed) {
+						fid := f.ID
+						folderID = &fid
+						break
+					}
+				}
+			}
+			if folderID == nil {
+				vid := db.VirtualFolderID(trimmed)
+				folderID = &vid
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(MangaDetailResponse{
+			Chapters:      chapters,
+			ID:            -dm.ID,
+			FolderID:      folderID,
+			Title:         dm.Title,
+			SeriesTitle:   dm.SeriesTitle,
+			FileName:      dm.Filename,
+			Metadata:      dm.Metadata,
+			ParserVersion: dm.ParserVersion,
+			Path:          dm.Filename,
+			PageCount:     dm.PageCount,
+			CurrentPage:   page,
+			DeviceName:    dm.DeviceName,
+			Online:        &online,
+			Fingerprint:   dm.Fingerprint,
+		})
+		return
+	}
+
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), status)
@@ -297,6 +708,10 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	hostedFP := ""
+	if fps, err := h.DB.HostedFingerprints(); err == nil {
+		hostedFP = fps[m.ID]
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(MangaDetailResponse{
 		Chapters:      chapters,
@@ -310,7 +725,56 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		Path:          m.Path,
 		PageCount:     m.PageCount,
 		CurrentPage:   page,
+		Fingerprint:   hostedFP,
 	})
+}
+
+func (h *MangaHandler) seriesChaptersForDevice(userID int64, current *db.DeviceMangaRow) []db.ChapterSummary {
+	series := strings.TrimSpace(current.SeriesTitle)
+	if series == "" {
+		return []db.ChapterSummary{{
+			ID:        -current.ID,
+			Title:     current.Title,
+			FileName:  current.Filename,
+			Metadata:  current.Metadata,
+			PageCount: current.PageCount,
+		}}
+	}
+	all, err := h.DB.ListUserDeviceManga(userID)
+	if err != nil {
+		return []db.ChapterSummary{}
+	}
+	onlineDevices := h.Hub.OnlineDevices()
+	seen := make(map[string]db.ChapterSummary)
+	var order []string
+	for _, row := range all {
+		if !strings.EqualFold(strings.TrimSpace(row.SeriesTitle), series) || row.PageCount <= 0 {
+			continue
+		}
+		if _, ok := seen[row.Fingerprint]; !ok {
+			order = append(order, row.Fingerprint)
+			seen[row.Fingerprint] = db.ChapterSummary{
+				ID:        -row.ID,
+				Title:     row.Title,
+				FileName:  row.Filename,
+				Metadata:  row.Metadata,
+				PageCount: row.PageCount,
+			}
+		} else if onlineDevices[row.DeviceID] {
+			seen[row.Fingerprint] = db.ChapterSummary{
+				ID:        -row.ID,
+				Title:     row.Title,
+				FileName:  row.Filename,
+				Metadata:  row.Metadata,
+				PageCount: row.PageCount,
+			}
+		}
+	}
+	result := make([]db.ChapterSummary, 0, len(order))
+	for _, fp := range order {
+		result = append(result, seen[fp])
+	}
+	return result
 }
 
 type MangaDetailResponse struct {
@@ -325,9 +789,35 @@ type MangaDetailResponse struct {
 	Path          string              `json:"path"`
 	PageCount     int                 `json:"pageCount"`
 	CurrentPage   int                 `json:"currentPage"`
+	DeviceName    string              `json:"deviceName,omitempty"`
+	Online        *bool               `json:"online,omitempty"`
+	Fingerprint   string              `json:"fingerprint,omitempty"`
 }
 
 func (h *MangaHandler) HandleMangaResume(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		page := 0
+		if dm.UpdatedAt != nil {
+			if dm.DisplayPage != nil {
+				page = *dm.DisplayPage
+			} else {
+				page = dm.Progress
+			}
+		}
+		http.Redirect(w, r, fmt.Sprintf("/reader?manga=%d&page=%d&total=%d", -dm.ID, page, dm.PageCount), http.StatusFound)
+		return
+	}
+
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), status)

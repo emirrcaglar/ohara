@@ -11,16 +11,17 @@ import (
 )
 
 type MangaRow struct {
-	ID            int64
-	Path          string
-	FolderID      *int64
-	Title         string
-	PageCount     int
-	Progress      int
-	UpdatedAt     *time.Time
-	SeriesTitle   string
-	Metadata      *manga.Metadata
-	ParserVersion string
+	ID             int64
+	Path           string
+	FolderID       *int64
+	Title          string
+	PageCount      int
+	Progress       int
+	UpdatedAt      *time.Time
+	HiddenFromHome bool
+	SeriesTitle    string
+	Metadata       *manga.Metadata
+	ParserVersion  string
 }
 
 func (db *DB) IndexedMangaPaths() (map[string]struct{}, error) {
@@ -44,7 +45,7 @@ func (db *DB) IndexedMangaPaths() (map[string]struct{}, error) {
 func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 	rows, err := db.Query(`
 		SELECT m.id, m.path, m.folder_id, m.title, m.page_count, COALESCE(p.page, 0), p.updated_at,
-		       m.series_title, m.metadata_json, m.parser_version
+		       m.series_title, m.metadata_json, m.parser_version, COALESCE(p.hidden_from_home, 0)
 		FROM manga m
 		LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
 		WHERE m.available = 1
@@ -61,7 +62,7 @@ func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 		var folderID sql.NullInt64
 		var metadataJSON string
 		if err := rows.Scan(&m.ID, &m.Path, &folderID, &m.Title, &m.PageCount, &m.Progress, &m.UpdatedAt,
-			&m.SeriesTitle, &metadataJSON, &m.ParserVersion); err != nil {
+			&m.SeriesTitle, &metadataJSON, &m.ParserVersion, &m.HiddenFromHome); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(metadataJSON), &m.Metadata); err != nil {
@@ -159,8 +160,13 @@ func (db *DB) UpsertMangaProgress(userID, mangaID int64, page int) error {
 	_, err := db.Exec(`
 		INSERT INTO manga_progress (user_id, manga_id, page, updated_at)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT (user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at
+		ON CONFLICT (user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at, hidden_from_home = 0
 	`, userID, mangaID, page, time.Now().UTC())
+	return err
+}
+
+func (db *DB) HideMangaFromHome(userID, mangaID int64) error {
+	_, err := db.Exec(`UPDATE manga_progress SET hidden_from_home = 1 WHERE user_id = ? AND manga_id = ?`, userID, mangaID)
 	return err
 }
 

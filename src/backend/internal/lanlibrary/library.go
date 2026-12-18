@@ -15,13 +15,24 @@ import (
 	"ohara/src/internal/media/manga"
 )
 
+type ScanProgress struct {
+	Phase   string `json:"phase"`
+	Total   int    `json:"total"`
+	Scanned int    `json:"scanned"`
+	Skipped int    `json:"skipped,omitempty"`
+	Current string `json:"current,omitempty"`
+}
+
 type Library struct {
-	database *db.DB
-	log      *logger.Logger
-	roots    []*os.Root
-	mu       sync.RWMutex
-	files    map[int64]localFile
-	cache    map[fileLocation]localFile // Only the scan worker accesses the cache.
+	database       *db.DB
+	log            *logger.Logger
+	roots          []*os.Root
+	mu             sync.RWMutex
+	files          map[int64]localFile
+	byFingerprint  map[string]localFile
+	cache          map[fileLocation]localFile // Only the scan worker accesses the cache.
+	onChange       func()
+	onScanProgress func(ScanProgress)
 }
 
 type fileLocation struct {
@@ -31,8 +42,11 @@ type fileLocation struct {
 
 type localFile struct {
 	fileLocation
-	info fs.FileInfo
-	id   int64
+	info        fs.FileInfo
+	id          int64
+	fingerprint string
+	pageCount   int
+	title       string
 }
 
 func New(database *db.DB, log *logger.Logger, folders []string) (*Library, error) {
@@ -59,6 +73,18 @@ func unchanged(before, after fs.FileInfo) bool {
 		before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 }
 
+func (l *Library) SetOnChange(fn func()) {
+	l.mu.Lock()
+	l.onChange = fn
+	l.mu.Unlock()
+}
+
+func (l *Library) SetOnScanProgress(fn func(ScanProgress)) {
+	l.mu.Lock()
+	l.onScanProgress = fn
+	l.mu.Unlock()
+}
+
 func (l *Library) Open(id int64) (*manga.Archive, error) {
 	l.mu.RLock()
 	archive, ok := l.files[id]
@@ -66,6 +92,35 @@ func (l *Library) Open(id int64) (*manga.Archive, error) {
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
+	return openLocalArchive(archive)
+}
+
+func (l *Library) OpenByFingerprint(fingerprint string) (*manga.Archive, error) {
+	l.mu.RLock()
+	archive, ok := l.byFingerprint[fingerprint]
+	l.mu.RUnlock()
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return openLocalArchive(archive)
+}
+
+func (l *Library) Catalog() []db.DeviceCatalogEntry {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	entries := make([]db.DeviceCatalogEntry, 0, len(l.byFingerprint))
+	for fp, f := range l.byFingerprint {
+		entries = append(entries, db.DeviceCatalogEntry{
+			Fingerprint: fp,
+			Filename:    filepath.Base(f.name),
+			Title:       f.title,
+			PageCount:   f.pageCount,
+		})
+	}
+	return entries
+}
+
+func openLocalArchive(archive localFile) (*manga.Archive, error) {
 	file, err := archive.root.Open(archive.name)
 	if err != nil {
 		return nil, err
@@ -79,6 +134,16 @@ func (l *Library) Open(id int64) (*manga.Archive, error) {
 }
 
 func (l *Library) Scan(ctx context.Context) error {
+	l.mu.RLock()
+	onProgress := l.onScanProgress
+	l.mu.RUnlock()
+	report := func(p ScanProgress) {
+		if onProgress != nil {
+			onProgress(p)
+		}
+	}
+	report(ScanProgress{Phase: "discovering"})
+
 	paths, err := l.database.IndexedMangaPaths()
 	if err != nil {
 		return err
@@ -88,8 +153,14 @@ func (l *Library) Scan(ctx context.Context) error {
 		hash := filepath.Base(filepath.Dir(path))
 		known[hash] = path
 	}
-	files := make(map[int64]localFile)
-	cache := make(map[fileLocation]localFile)
+
+	type scanCandidate struct {
+		location fileLocation
+		info     fs.FileInfo
+		walkName string
+		filename string
+	}
+	var candidates []scanCandidate
 	for _, root := range l.roots {
 		err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 			if ctx.Err() != nil {
@@ -115,22 +186,17 @@ func (l *Library) Scan(ctx context.Context) error {
 			if err != nil || !info.Mode().IsRegular() {
 				return nil
 			}
-			file, ok := l.cache[location]
-			if !ok || !unchanged(file.info, info) {
-				id, err := l.index(ctx, location, info, entry.Name(), known)
-				if err != nil {
-					l.warn(name, err)
-					return nil
-				}
-				if id == 0 {
-					return nil
-				}
-				file = localFile{location, info, id}
-			}
-			cache[location] = file
-			if _, exists := files[file.id]; !exists {
-				files[file.id] = file
-			}
+			candidates = append(candidates, scanCandidate{
+				location: location,
+				info:     info,
+				walkName: name,
+				filename: entry.Name(),
+			})
+			report(ScanProgress{
+				Phase:   "discovering",
+				Total:   len(candidates),
+				Current: entry.Name(),
+			})
 			return nil
 		})
 		if err != nil {
@@ -138,8 +204,57 @@ func (l *Library) Scan(ctx context.Context) error {
 		}
 	}
 
+	files := make(map[int64]localFile, len(candidates))
+	cache := make(map[fileLocation]localFile, len(candidates))
+	total := len(candidates)
+	skipped := 0
+	for i, c := range candidates {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		report(ScanProgress{
+			Phase:   "indexing",
+			Total:   total,
+			Scanned: i,
+			Skipped: skipped,
+			Current: c.filename,
+		})
+		file, ok := l.cache[c.location]
+		if !ok || !unchanged(file.info, c.info) {
+			indexed, err := l.index(ctx, c.location, c.info, c.filename, known)
+			if err != nil {
+				l.warn(c.walkName, err)
+				skipped++
+				continue
+			}
+			if indexed.id == 0 {
+				skipped++
+				continue
+			}
+			file = indexed
+		}
+		cache[c.location] = file
+		if _, exists := files[file.id]; !exists {
+			files[file.id] = file
+		}
+	}
+	report(ScanProgress{
+		Phase:   "saving",
+		Total:   total,
+		Scanned: total,
+		Skipped: skipped,
+	})
+
+	byFingerprint := make(map[string]localFile, len(files))
+	for _, f := range files {
+		if f.fingerprint != "" {
+			byFingerprint[f.fingerprint] = f
+		}
+	}
+
+	var onChange func()
+	changed := false
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.files == nil || !maps.Equal(files, l.files) {
 		available := make(map[int64]struct{}, len(files))
 		filenames := make(map[int64]string, len(files))
@@ -150,38 +265,45 @@ func (l *Library) Scan(ctx context.Context) error {
 			}
 		}
 		if err := l.database.UpdateLANCatalog(available, filenames); err != nil {
+			l.mu.Unlock()
 			return err
 		}
+		changed = true
+		onChange = l.onChange
 	}
-	l.files, l.cache = files, cache
+	l.files, l.byFingerprint, l.cache = files, byFingerprint, cache
+	l.mu.Unlock()
+	if changed && onChange != nil {
+		onChange()
+	}
 	return nil
 }
 
-func (l *Library) index(ctx context.Context, location fileLocation, info fs.FileInfo, filename string, known map[string]string) (int64, error) {
+func (l *Library) index(ctx context.Context, location fileLocation, info fs.FileInfo, filename string, known map[string]string) (localFile, error) {
 	file, err := location.root.Open(location.name)
 	if err != nil {
-		return 0, err
+		return localFile{}, err
 	}
 	fresh, err := file.Stat()
 	if err != nil || !unchanged(info, fresh) {
 		file.Close()
-		return 0, fs.ErrNotExist
+		return localFile{}, fs.ErrNotExist
 	}
 	archive, err := manga.OpenFile(file)
 	if err != nil {
-		return 0, err
+		return localFile{}, err
 	}
 	defer archive.Close()
 	if archive.PageCount == 0 {
-		return 0, nil
+		return localFile{}, nil
 	}
 	hash, err := archive.Fingerprint(ctx)
 	if err != nil {
-		return 0, err
+		return localFile{}, err
 	}
 	fresh, err = file.Stat()
 	if err != nil || !unchanged(info, fresh) {
-		return 0, fs.ErrNotExist
+		return localFile{}, fs.ErrNotExist
 	}
 	key, ok := known[hash]
 	if !ok {
@@ -189,7 +311,18 @@ func (l *Library) index(ctx context.Context, location fileLocation, info fs.File
 		known[hash] = key
 	}
 	series, metadata := manga.ParseFilename(filename)
-	return l.database.InsertLANManga(key, archive.Title, archive.PageCount, series, metadata)
+	id, err := l.database.InsertLANManga(key, archive.Title, archive.PageCount, series, metadata)
+	if err != nil {
+		return localFile{}, err
+	}
+	return localFile{
+		fileLocation: location,
+		info:         info,
+		id:           id,
+		fingerprint:  hash,
+		pageCount:    archive.PageCount,
+		title:        archive.Title,
+	}, nil
 }
 
 func (l *Library) warn(name string, err error) {

@@ -52,8 +52,14 @@ func (db *DB) ReplaceLANToken(userID int64) (string, error) {
 
 func (db *DB) LANTokenUser(token string) (int64, error) {
 	var id int64
+	hash := tokenHash(token)
 	err := db.QueryRow(`SELECT u.id FROM lan_tokens t JOIN user u ON u.id = t.user_id
-		WHERE t.token_hash = ? AND u.is_approved = 1`, tokenHash(token)).Scan(&id)
+		WHERE t.token_hash = ? AND u.is_approved = 1`, hash).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	err = db.QueryRow(`SELECT u.id FROM devices d JOIN user u ON u.id = d.user_id
+		WHERE d.token_hash = ? AND u.is_approved = 1`, hash).Scan(&id)
 	return id, err
 }
 

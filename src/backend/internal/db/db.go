@@ -148,6 +148,32 @@ func migrate(conn *sql.DB, seedAdmin bool) (bool, error) {
 			user_id INTEGER NOT NULL
 		);
 
+		CREATE TABLE IF NOT EXISTS devices (
+			id           INTEGER  PRIMARY KEY AUTOINCREMENT,
+			user_id      INTEGER  NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+			name         TEXT     NOT NULL,
+			token_hash   BLOB     NOT NULL UNIQUE,
+			last_seen_at DATETIME,
+			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_devices_user_id ON devices(user_id);
+
+		CREATE TABLE IF NOT EXISTS device_manga (
+			id             INTEGER  PRIMARY KEY AUTOINCREMENT,
+			device_id      INTEGER  NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			fingerprint    TEXT     NOT NULL,
+			filename       TEXT     NOT NULL,
+			title          TEXT     NOT NULL,
+			series_title   TEXT     NOT NULL DEFAULT '',
+			metadata_json  TEXT     NOT NULL DEFAULT 'null',
+			parser_version TEXT     NOT NULL DEFAULT '',
+			page_count     INTEGER  NOT NULL DEFAULT 0,
+			updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(device_id, fingerprint)
+		);
+		CREATE INDEX IF NOT EXISTS idx_device_manga_fingerprint ON device_manga(fingerprint);
+		CREATE INDEX IF NOT EXISTS idx_device_manga_device_id ON device_manga(device_id);
+
 		CREATE TABLE IF NOT EXISTS preferences (
 			user_id    INTEGER  NOT NULL REFERENCES user(id) ON DELETE CASCADE,
 			key        TEXT     NOT NULL,
@@ -247,6 +273,12 @@ func migrate(conn *sql.DB, seedAdmin bool) (bool, error) {
 		return false, err
 	}
 	if err := addColumnIfMissing(conn, "lan_history", "display_page", "INTEGER"); err != nil {
+		return false, err
+	}
+	if err := addColumnIfMissing(conn, "lan_history", "hidden", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return false, err
+	}
+	if err := addColumnIfMissing(conn, "manga_progress", "hidden_from_home", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return false, err
 	}
 

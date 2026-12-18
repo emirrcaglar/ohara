@@ -275,6 +275,20 @@ func TestLANReadingAndHostedProgress(t *testing.T) {
 	}
 	assertLANPage(t, localDB, localUser.ID, localID, 2)
 	assertLANPage(t, hostDB, hostUser.ID, hostedID, 2)
+	hostedLibraryURL := host.URL + "/api/manga"
+	hostedHistoryURL := hostedLibraryURL + "/" + strconv.FormatInt(hostedID, 10) + "/history"
+	testRequest(t, host.Client(), http.MethodDelete, hostedHistoryURL, nil, "", 401)
+	testRequest(t, host.Client(), http.MethodDelete, hostedHistoryURL, hostCookie, "", 204)
+	if err := syncer.Sync(ctx, localDB, localUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	if library := testRequest(t, host.Client(), http.MethodGet, hostedLibraryURL, hostCookie, "", 200); !bytes.Contains(library, []byte(`"hiddenFromHome":true`)) ||
+		!bytes.Contains(library, []byte(`"currentPage":2`)) {
+		t.Fatalf("hidden hosted chapter lost its library entry or progress: %s", library)
+	}
+	if library := testRequest(t, host.Client(), http.MethodGet, hostedLibraryURL, otherCookie, "", 200); bytes.Contains(library, []byte(`"hiddenFromHome":true`)) {
+		t.Fatalf("another account inherited the hosted chapter dismissal: %s", library)
+	}
 	if history := testRequest(t, host.Client(), http.MethodGet, host.URL+"/api/lan/history", hostCookie, "", 200); string(bytes.TrimSpace(history)) != "[]" {
 		t.Fatalf("matching archive created duplicate history: %s", history)
 	}
@@ -298,6 +312,9 @@ func TestLANReadingAndHostedProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLANPage(t, hostDB, hostUser.ID, hostedID, 1)
+	if library := testRequest(t, host.Client(), http.MethodGet, hostedLibraryURL, hostCookie, "", 200); bytes.Contains(library, []byte(`"hiddenFromHome":true`)) {
+		t.Fatalf("new reading progress did not restore hosted chapter history: %s", library)
+	}
 	// Same page count with reordered images must stay separate.
 	history := testRequest(t, host.Client(), http.MethodGet, host.URL+"/api/lan/history", hostCookie, "", 200)
 	if !bytes.Contains(history, []byte("Example v01 c002.cbz")) || !bytes.Contains(history, []byte(`"page":2`)) {
@@ -320,6 +337,35 @@ func TestLANReadingAndHostedProgress(t *testing.T) {
 	}
 	if other := testRequest(t, host.Client(), http.MethodGet, host.URL+"/api/lan/history", otherCookie, "", 200); string(bytes.TrimSpace(other)) != "[]" {
 		t.Fatalf("another account could see PC-only history: %s", other)
+	}
+
+	historyURL := host.URL + "/api/lan/history"
+	removeURL := historyURL + "/" + entries[0].Fingerprint
+	testRequest(t, host.Client(), http.MethodDelete, removeURL, nil, "", 401)
+	testRequest(t, host.Client(), http.MethodDelete, removeURL, otherCookie, "", 204)
+	if history := testRequest(t, host.Client(), http.MethodGet, historyURL, hostCookie, "", 200); !bytes.Contains(history, []byte(entries[0].Fingerprint)) {
+		t.Fatalf("another account hid PC-only history: %s", history)
+	}
+	for range 2 {
+		testRequest(t, host.Client(), http.MethodDelete, removeURL, hostCookie, "", 204)
+	}
+	if err := syncer.Sync(ctx, localDB, localUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	if history := testRequest(t, host.Client(), http.MethodGet, historyURL, hostCookie, "", 200); string(bytes.TrimSpace(history)) != "[]" {
+		t.Fatalf("syncing the same reading progress restored hidden history: %s", history)
+	}
+	assertLANPage(t, localDB, localUser.ID, localOnlyID, 2)
+	if err := localDB.MergeMangaProgress(localUser.ID, localOnlyID, &db.ReadingProgress{
+		Page: 2, ReadAt: entries[0].Progress.ReadAt.Add(time.Millisecond),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.Sync(ctx, localDB, localUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	if history := testRequest(t, host.Client(), http.MethodGet, historyURL, hostCookie, "", 200); !bytes.Contains(history, []byte(entries[0].Fingerprint)) {
+		t.Fatalf("rereading the chapter did not restore PC-only history: %s", history)
 	}
 
 	// Uploading a PC-only release absorbs its history even without another sync.

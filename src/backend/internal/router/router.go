@@ -7,6 +7,7 @@ import (
 
 	"ohara/src/internal/covers"
 	"ohara/src/internal/db"
+	"ohara/src/internal/devicesync"
 	"ohara/src/internal/handler"
 	"ohara/src/internal/lanlibrary"
 	"ohara/src/internal/logger"
@@ -66,7 +67,9 @@ func WithRole(role string, log *logger.Logger, next http.HandlerFunc) http.Handl
 func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handler {
 	mux := http.DefaultServeMux
 
-	mangaHandler := &handler.MangaHandler{DB: database, Log: log, Covers: covers.New(dataDir)}
+	hub := devicesync.NewHub()
+	mangaHandler := &handler.MangaHandler{DB: database, Log: log, Covers: covers.New(dataDir), Hub: hub}
+	deviceHandler := &handler.DeviceHandler{DB: database, Hub: hub, Log: log}
 	logHandler := &handler.LogHandler{Logger: log}
 	authHandler := &handler.AuthHandler{DB: database, Log: log}
 	adminHandler := &handler.AdminHandler{DB: database, Log: log}
@@ -82,8 +85,15 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("POST /api/lan/token", WithAuth(database, log, lanHandler.CreateToken))
 	mux.HandleFunc("DELETE /api/lan/token", WithAuth(database, log, lanHandler.RevokeToken))
 	mux.HandleFunc("GET /api/lan/history", WithAuth(database, log, lanHandler.History))
+	mux.HandleFunc("DELETE /api/lan/history/{fingerprint}", WithAuth(database, log, lanHandler.HideHistory))
 	mux.HandleFunc("GET /api/lan/account", lanHandler.Account)
 	mux.HandleFunc("POST /api/lan/sync", lanHandler.Sync)
+
+	mux.HandleFunc("GET /api/devices", WithAuth(database, log, deviceHandler.HandleList))
+	mux.HandleFunc("POST /api/devices", WithAuth(database, log, deviceHandler.HandleCreate))
+	mux.HandleFunc("PATCH /api/devices/{id}", WithAuth(database, log, deviceHandler.HandleRename))
+	mux.HandleFunc("DELETE /api/devices/{id}", WithAuth(database, log, deviceHandler.HandleDelete))
+	mux.HandleFunc("GET /api/devices/connect", deviceHandler.HandleConnect)
 
 	mux.HandleFunc("POST /api/auth/register", authHandler.HandleRegister)
 	mux.HandleFunc("PUT /api/auth/password", WithAuth(database, log, authHandler.HandleUpdatePassword))
@@ -159,6 +169,7 @@ func setupReadingRoutes(mux *http.ServeMux, database *db.DB, log *logger.Logger,
 	mux.HandleFunc("GET /api/manga/{id}/page/{page}", requireUser(manga.HandleMangaPage))
 	mux.HandleFunc("GET /api/manga/{id}/cover", requireUser(manga.HandleMangaCover))
 	mux.HandleFunc("POST /api/manga/{id}/progress/{page}", requireUser(manga.HandleMangaProgress))
+	mux.HandleFunc("DELETE /api/manga/{id}/history", requireUser(manga.HandleHideMangaFromHome))
 	mux.HandleFunc("GET /api/manga/{id}/info", requireUser(manga.HandleMangaInfo))
 	mux.HandleFunc("GET /api/folder", requireUser(folder.HandleFolderList))
 	mux.HandleFunc("GET /api/folder/all", requireUser(folder.HandleFolderAll))
@@ -196,4 +207,8 @@ func (r *statusRecorder) Flush() {
 	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }

@@ -130,6 +130,19 @@ func (h *LANHandler) History(w http.ResponseWriter, r *http.Request) {
 	writeLANJSON(w, result)
 }
 
+func (h *LANHandler) HideHistory(w http.ResponseWriter, r *http.Request) {
+	fingerprint := r.PathValue("fingerprint")
+	if !validFingerprint(fingerprint) {
+		http.NotFound(w, r)
+		return
+	}
+	if err := h.DB.HideLANHistory(GetUser(r.Context()).ID, fingerprint); err != nil {
+		http.Error(w, "Failed to remove LAN chapter from Home", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *LANHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	fingerprint := r.PathValue("fingerprint")
 	if !validFingerprint(fingerprint) {
