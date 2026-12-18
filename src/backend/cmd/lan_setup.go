@@ -372,6 +372,13 @@ func (ui *lanSetupUI) start() {
 				ui.connected = connected
 				ui.chapters = chapters
 				ui.syncErr = errMsg
+				if connected && !ui.config.DeviceToken && ui.config.Token != "" {
+					config := ui.config
+					config.DeviceToken = true
+					if err := ui.save(config); err == nil {
+						ui.config = config
+					}
+				}
 			}
 		},
 		onScanProgress: func(progress lanlibrary.ScanProgress) {
