@@ -20,9 +20,9 @@ export const useFolderStore = defineStore('folder', () => {
   const error = ref<string | null>(null)
   let childrenRequest = 0
 
-  async function fetchChildren(parentId: number | null) {
+  async function fetchChildren(parentId: number | null, silent = false) {
     const request = ++childrenRequest
-    loading.value = true
+    if (!silent) loading.value = true
     error.value = null
     try {
       const response = await fetchFolderChildren(parentId)
@@ -33,7 +33,7 @@ export const useFolderStore = defineStore('folder', () => {
       if (request !== childrenRequest) return
       error.value = e instanceof Error ? e.message : 'Failed to fetch folder'
     } finally {
-      if (request === childrenRequest) loading.value = false
+      if (request === childrenRequest && !silent) loading.value = false
     }
   }
 

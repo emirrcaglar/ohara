@@ -48,16 +48,58 @@ func (dc *deviceConn) close() {
 	})
 }
 
+// DeviceEvent notifies a user's open browser tabs about device or catalog updates.
+type DeviceEvent struct {
+	Type     string `json:"type"`
+	DeviceID int64  `json:"deviceId,omitempty"`
+}
+
 // Hub manages live WebSocket tunnels from connected user devices on the VPS.
 type Hub struct {
 	mu    sync.RWMutex
 	conns map[int64]*deviceConn
+	subs  map[int64]map[chan DeviceEvent]struct{}
 }
 
 func NewHub() *Hub {
 	return &Hub{
 		conns: make(map[int64]*deviceConn),
+		subs:  make(map[int64]map[chan DeviceEvent]struct{}),
 	}
+}
+
+func (h *Hub) Subscribe(userID int64) chan DeviceEvent {
+	ch := make(chan DeviceEvent, 8)
+	h.mu.Lock()
+	if h.subs[userID] == nil {
+		h.subs[userID] = make(map[chan DeviceEvent]struct{})
+	}
+	h.subs[userID][ch] = struct{}{}
+	h.mu.Unlock()
+	return ch
+}
+
+func (h *Hub) Unsubscribe(userID int64, ch chan DeviceEvent) {
+	h.mu.Lock()
+	if userSubs := h.subs[userID]; userSubs != nil {
+		delete(userSubs, ch)
+		if len(userSubs) == 0 {
+			delete(h.subs, userID)
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) Publish(userID int64, event DeviceEvent) {
+	h.mu.RLock()
+	userSubs := h.subs[userID]
+	for ch := range userSubs {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+	h.mu.RUnlock()
 }
 
 func (h *Hub) IsOnline(deviceID int64) bool {
@@ -105,6 +147,7 @@ func (h *Hub) ServeDevice(device *db.DeviceRow, ws *WSConn, database *db.DB, log
 	}
 
 	_ = database.TouchDeviceLastSeen(device.ID)
+	h.Publish(device.UserID, DeviceEvent{Type: "connected", DeviceID: device.ID})
 	if log != nil {
 		log.Info("[devices] connected device_id=%d user_id=%d name=%q", device.ID, device.UserID, device.Name)
 	}
@@ -117,6 +160,7 @@ func (h *Hub) ServeDevice(device *db.DeviceRow, ws *WSConn, database *db.DB, log
 		}
 		h.mu.Unlock()
 		_ = database.TouchDeviceLastSeen(device.ID)
+		h.Publish(device.UserID, DeviceEvent{Type: "disconnected", DeviceID: device.ID})
 		if log != nil {
 			log.Info("[devices] disconnected device_id=%d user_id=%d name=%q", device.ID, device.UserID, device.Name)
 		}
@@ -167,6 +211,7 @@ func (h *Hub) ServeDevice(device *db.DeviceRow, ws *WSConn, database *db.DB, log
 					}
 					continue
 				}
+				h.Publish(device.UserID, DeviceEvent{Type: "catalog", DeviceID: device.ID})
 				ack, _ := json.Marshal(ControlMessage{Type: "catalog_ack", Count: len(msg.Chapters)})
 				_ = ws.WriteText(ack)
 			case "page_err":

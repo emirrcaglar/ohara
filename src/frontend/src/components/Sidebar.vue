@@ -29,8 +29,11 @@ const showUserModal = ref(false)
 const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
 
 onMounted(() => {
-  if (!authStore.user?.lan && !deviceStore.hasLoaded) {
-    void deviceStore.fetchDevices(true).catch(() => {})
+  if (!authStore.user?.lan) {
+    if (!deviceStore.hasLoaded) {
+      void deviceStore.fetchDevices(true).catch(() => {})
+    }
+    deviceStore.connectEvents()
   }
 })
 </script>

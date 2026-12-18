@@ -68,6 +68,11 @@ export function isLocalProbeSettled(): boolean {
   return localProbeSettled.value
 }
 
+export function refreshLocalBridgeIfActive(): Promise<boolean> {
+  if (!lastProbeOk) return Promise.resolve(false)
+  return probeLocalBridge(true)
+}
+
 export function getLocalBridgePageUrl(fingerprint: string, page: number): string {
   return `${lanBridge}page/${encodeURIComponent(fingerprint)}/${page}`
 }

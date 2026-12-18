@@ -93,6 +93,7 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("POST /api/devices", WithAuth(database, log, deviceHandler.HandleCreate))
 	mux.HandleFunc("PATCH /api/devices/{id}", WithAuth(database, log, deviceHandler.HandleRename))
 	mux.HandleFunc("DELETE /api/devices/{id}", WithAuth(database, log, deviceHandler.HandleDelete))
+	mux.HandleFunc("GET /api/devices/events", WithAuth(database, log, deviceHandler.HandleEvents))
 	mux.HandleFunc("GET /api/devices/connect", deviceHandler.HandleConnect)
 
 	mux.HandleFunc("POST /api/auth/register", authHandler.HandleRegister)

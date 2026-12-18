@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -118,6 +119,9 @@ func (h *DeviceHandler) HandleRename(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "renamed", DeviceID: id})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -139,8 +143,53 @@ func (h *DeviceHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Hub != nil {
 		h.Hub.Disconnect(id)
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "deleted", DeviceID: id})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *DeviceHandler) HandleEvents(w http.ResponseWriter, r *http.Request) {
+	if h.Hub == nil {
+		http.Error(w, "Device sync not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "Streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	user := GetUser(r.Context())
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	fmt.Fprintf(w, ": connected\n\n")
+	flusher.Flush()
+
+	ch := h.Hub.Subscribe(user.ID)
+	defer h.Hub.Unsubscribe(user.ID, ch)
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case event := <-ch:
+			data, err := json.Marshal(event)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "data: %s\n\n", data)
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
 }
 
 func (h *DeviceHandler) HandleConnect(w http.ResponseWriter, r *http.Request) {

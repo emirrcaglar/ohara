@@ -18,8 +18,8 @@ export const useMangaStore = defineStore('manga', () => {
 
   const totalItems = computed(() => items.value.length)
 
-  async function fetchLibrary() {
-    loading.value = true
+  async function fetchLibrary(silent = false) {
+    if (!silent) loading.value = true
     error.value = null
     try {
       const response = await fetchMangaLibrary()
@@ -28,7 +28,7 @@ export const useMangaStore = defineStore('manga', () => {
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to fetch manga library'
     } finally {
-      loading.value = false
+      if (!silent) loading.value = false
     }
   }
 

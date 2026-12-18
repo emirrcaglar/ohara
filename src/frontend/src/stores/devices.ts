@@ -7,12 +7,16 @@ import {
   renameDevice as renameDeviceRequest,
   type DeviceInfo,
 } from '../api/devices'
+import { refreshLocalBridgeIfActive } from '../api/localBridge'
 
 export const useDeviceStore = defineStore('devices', () => {
   const devices = ref<DeviceInfo[]>([])
   const loading = ref(false)
   const hasLoaded = ref(false)
   const error = ref<string | null>(null)
+  const catalogVersion = ref(0)
+
+  let eventSource: EventSource | null = null
 
   const onlineCount = computed(() => devices.value.filter((d) => d.online).length)
   const totalChapters = computed(() =>
@@ -31,6 +35,31 @@ export const useDeviceStore = defineStore('devices', () => {
       throw e
     } finally {
       if (!silent) loading.value = false
+    }
+  }
+
+  function connectEvents() {
+    if (eventSource || typeof EventSource === 'undefined') return
+    const es = new EventSource('/api/devices/events', { withCredentials: true })
+    es.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as { type?: string }
+        void fetchDevices(true).catch(() => {})
+        if (parsed.type === 'catalog' || parsed.type === 'connected') {
+          void refreshLocalBridgeIfActive()
+        }
+        catalogVersion.value++
+      } catch {
+        // Ignore malformed keepalive or event frames.
+      }
+    }
+    eventSource = es
+  }
+
+  function disconnectEvents() {
+    if (eventSource) {
+      eventSource.close()
+      eventSource = null
     }
   }
 
@@ -54,12 +83,15 @@ export const useDeviceStore = defineStore('devices', () => {
     error.value = null
     await deleteDeviceRequest(id)
     devices.value = devices.value.filter((device) => device.id !== id)
+    catalogVersion.value++
   }
 
   function reset() {
+    disconnectEvents()
     devices.value = []
     hasLoaded.value = false
     error.value = null
+    catalogVersion.value = 0
   }
 
   return {
@@ -67,9 +99,12 @@ export const useDeviceStore = defineStore('devices', () => {
     loading,
     hasLoaded,
     error,
+    catalogVersion,
     onlineCount,
     totalChapters,
     fetchDevices,
+    connectEvents,
+    disconnectEvents,
     createDevice,
     renameDevice,
     deleteDevice,

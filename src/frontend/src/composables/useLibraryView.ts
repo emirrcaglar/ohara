@@ -200,6 +200,16 @@ export function useLibraryView() {
     renameFolderInputRef.value?.select()
   })
 
+  watch(
+    () => deviceStore.catalogVersion,
+    (version) => {
+      if (version <= 0 || localLibrary.value) return
+      void mangaStore.fetchLibrary(true)
+      void folderStore.fetchAll().catch(() => {})
+      void folderStore.fetchChildren(currentFolderId.value, true)
+    },
+  )
+
   onMounted(() => {
     uploadStore.setOnComplete(refreshAfterUpload)
     mangaStore.fetchLibrary()
