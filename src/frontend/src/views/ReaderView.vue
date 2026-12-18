@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { BookOpen, ChevronRight } from 'lucide-vue-next'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, onMounted, watch } from 'vue'
+import { ArrowLeft, BookOpen, ChevronRight, RefreshCw, WifiOff } from 'lucide-vue-next'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { usePreferencesStore } from '../stores/preferences'
 import { useChapterScroll, type ChapterDirection } from '../composables/useChapterScroll'
@@ -9,6 +9,12 @@ import { useMangaStore } from '../stores/manga'
 import { compareManga } from '../utils/mangaMetadata'
 import type { ChapterSummary } from '../types/api'
 import { getMangaPageUrl } from '../api/manga'
+import {
+  getLocalDeviceName,
+  hasLocalChapter,
+  isLocalProbeSettled,
+  probeLocalBridge,
+} from '../api/localBridge'
 import { useReaderSetup } from '../composables/useReaderSetup'
 import { useDesktopReaderZoom } from '../composables/useDesktopReaderZoom'
 import { useReaderScrollPages } from '../composables/useReaderScrollPages'
@@ -18,8 +24,28 @@ const router = useRouter()
 const preferencesStore = usePreferencesStore()
 const { hasLoaded, rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
 
+const mangaStore = useMangaStore()
 const mangaId = computed(() => Number(route.query.manga))
 const totalPages = ref(Number(route.query.total) || 0)
+const chapters = ref<ChapterSummary[]>([])
+const changingChapter = ref(false)
+const deviceOffline = ref(false)
+const deviceName = ref('')
+const mangaTitleText = ref('')
+const retryingDevice = ref(false)
+const chapterFingerprint = ref(
+  mangaStore.items.find((item) => item.id === mangaId.value)?.fingerprint ?? '',
+)
+const infoLoaded = ref(Boolean(chapterFingerprint.value))
+const localReady = ref(isLocalProbeSettled())
+const localAndInfoReady = computed(() => localReady.value && (mangaId.value >= 0 || infoLoaded.value))
+const readerReady = computed(() => hasLoaded.value && localAndInfoReady.value)
+const isServingLocally = computed(() => hasLocalChapter(chapterFingerprint.value))
+const activeLocalDeviceName = computed(() => getLocalDeviceName() || deviceName.value || 'This PC')
+
+void probeLocalBridge().finally(() => {
+  localReady.value = true
+})
 
 const pageUrl = computed(() => getPageSrc(currentPage.value))
 
@@ -40,7 +66,6 @@ const {
   commitPage,
   getPageSrc,
   getMobilePageSrc,
-  isPageInPrefetchWindow,
   showPageSkeleton,
   onMainImageLoaded,
   currentImageStyle,
@@ -57,6 +82,8 @@ const {
   initialPage: Number(route.query.page) || 0,
   rightToLeftSwipe: rightToLeftSwipeForManga,
   scrollReadingForManga,
+  fingerprint: chapterFingerprint,
+  localReady: localAndInfoReady,
   router,
   getPageUrl,
 })
@@ -67,31 +94,60 @@ const {
   mobilePages,
   mobileScrollPages,
   setMobileScrollPageRef,
+  markScrollPageLoaded,
 } = useReaderScrollPages({
   totalPages,
   currentPage,
   scrollReadingForManga,
+  ready: readerReady,
+  fingerprint: chapterFingerprint,
   getVisualPageIndex,
   getMobilePageSrc,
   getPageUrl,
   commitPage,
 })
 
-const mangaStore = useMangaStore()
-const chapters = ref<ChapterSummary[]>([])
-const changingChapter = ref(false)
+async function loadMangaInfo() {
+  const fromStore = mangaStore.items.find((item) => item.id === mangaId.value)?.fingerprint
+  if (fromStore) {
+    chapterFingerprint.value = fromStore
+    infoLoaded.value = true
+  }
+  try {
+    const info = await mangaStore.getMangaInfo(mangaId.value)
+    if (!info) return
+    totalPages.value = info.pageCount
+    mangaTitleText.value = info.title || info.fileName
+    deviceName.value = info.deviceName ?? ''
+    if (info.fingerprint) chapterFingerprint.value = info.fingerprint
+    deviceOffline.value = info.online === false && !hasLocalChapter(chapterFingerprint.value)
+    // Parsed siblings share a series name. Legacy folders use each title as the sort key.
+    chapters.value = (info.chapters ?? [])
+      .map((chapter) => ({
+        ...chapter,
+        seriesTitle: info.seriesTitle,
+      }))
+      .sort(compareManga)
+  } finally {
+    infoLoaded.value = true
+  }
+}
 
-onMounted(async () => {
-  const info = await mangaStore.getMangaInfo(mangaId.value)
-  if (!info) return
-  totalPages.value = info.pageCount
-  // Parsed siblings share a series name. Legacy folders use each title as the sort key.
-  chapters.value = (info.chapters ?? [])
-    .map((chapter) => ({
-      ...chapter,
-      seriesTitle: info.seriesTitle,
-    }))
-    .sort(compareManga)
+async function retryDeviceConnection() {
+  retryingDevice.value = true
+  try {
+    await loadMangaInfo()
+  } finally {
+    retryingDevice.value = false
+  }
+}
+
+onMounted(() => {
+  void loadMangaInfo()
+})
+
+watch(mangaId, () => {
+  void loadMangaInfo()
 })
 
 const neighbors = computed(() => {
@@ -192,6 +248,59 @@ function handlePagedWheel(event: WheelEvent) {
     @wheel="handlePagedWheel"
   >
     <div
+      v-if="deviceOffline"
+      class="flex flex-1 items-center justify-center p-6"
+    >
+      <div
+        class="w-full max-w-md space-y-5 border border-outline-variant/35 border-l-4 border-l-secondary bg-surface-container-low p-6 md:p-8"
+      >
+        <div class="flex items-center gap-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-secondary">
+          <WifiOff class="h-4 w-4" aria-hidden="true" />
+          DEVICE_OFFLINE
+        </div>
+        <div class="space-y-2">
+          <h1 class="text-2xl font-black uppercase tracking-tight text-on-surface wrap-anywhere">
+            {{ mangaTitleText || 'Chapter unavailable' }}
+          </h1>
+          <p class="text-sm leading-6 text-on-surface-variant">
+            This chapter is stored on
+            <strong class="text-on-surface">{{ deviceName || 'a synced device' }}</strong
+            >, which is currently offline. Turn on that device and open Ohara, then retry.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2.5 pt-1">
+          <button
+            type="button"
+            class="btn-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
+            :disabled="retryingDevice"
+            @click="retryDeviceConnection"
+          >
+            <RefreshCw
+              class="h-3.5 w-3.5"
+              :class="retryingDevice ? 'animate-spin' : ''"
+              aria-hidden="true"
+            />
+            {{ retryingDevice ? 'Checking…' : 'Retry connection' }}
+          </button>
+          <RouterLink
+            to="/library"
+            class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
+            Back to library
+          </RouterLink>
+          <RouterLink
+            to="/settings#pc-library"
+            class="btn-ghost px-3 py-2.5 text-xs font-bold uppercase tracking-wider"
+          >
+            Check devices
+          </RouterLink>
+        </div>
+      </div>
+    </div>
+
+    <template v-else>
+    <div
       v-if="!scrollReadingForManga"
       class="md:hidden fixed inset-0 overflow-hidden bg-surface touch-none select-none"
       :class="mobileReaderClass"
@@ -229,10 +338,32 @@ function handlePagedWheel(event: WheelEvent) {
       </div>
 
       <div
-        class="fixed bottom-4 right-4 z-50 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
+        class="fixed bottom-4 right-4 z-50 flex items-center gap-2 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
         :style="{ marginBottom: 'env(safe-area-inset-bottom)' }"
       >
-        {{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}
+        <span>{{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}</span>
+        <span
+          v-if="isServingLocally"
+          class="inline-flex items-center gap-1.5 border-l border-outline-variant/35 pl-2 text-[10px] font-bold uppercase tracking-wider text-primary"
+          :title="`Reading directly from ${activeLocalDeviceName} local disk`"
+        >
+          <span
+            class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+            aria-hidden="true"
+          />
+          <span class="max-w-28 truncate">LOCAL · {{ activeLocalDeviceName }}</span>
+        </span>
+        <span
+          v-else-if="mangaId < 0 && deviceName"
+          class="inline-flex items-center gap-1.5 border-l border-outline-variant/35 pl-2 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant"
+          :title="`Streaming from ${deviceName}`"
+        >
+          <span
+            class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+            aria-hidden="true"
+          />
+          <span class="max-w-28 truncate">{{ deviceName }}</span>
+        </span>
       </div>
     </div>
 
@@ -262,6 +393,7 @@ function handlePagedWheel(event: WheelEvent) {
         @mouseleave="onScrollPageMouseLeave(mobilePage.page)"
       >
         <img
+          v-if="mobilePage.src"
           :src="mobilePage.src"
           :alt="`Page ${mobilePage.page + 1}`"
           class="min-h-0 w-full max-w-full object-contain select-none transition-transform duration-150 md:h-auto md:max-h-dvh md:w-auto md:cursor-zoom-in"
@@ -274,22 +406,56 @@ function handlePagedWheel(event: WheelEvent) {
                 : '',
           ]"
           :style="getDesktopImageStyle(mobilePage.page)"
-          :loading="isPageInPrefetchWindow(mobilePage.page) ? 'eager' : 'lazy'"
+          loading="eager"
           :fetchpriority="mobilePage.page === currentPage ? 'high' : 'low'"
           decoding="async"
           draggable="false"
           @mouseenter="handleScrollPageImageEnter(mobilePage.page, $event)"
           @click="toggleDesktopZoom(mobilePage.page, $event)"
           @mousemove="updateZoomOriginForPage(mobilePage.page, $event)"
-          @load="onMainImageLoaded(mobilePage.page)"
+          @load="
+            () => {
+              markScrollPageLoaded(mobilePage.page)
+              onMainImageLoaded(mobilePage.page)
+            }
+          "
         />
+        <div
+          v-else
+          class="flex h-dvh w-full items-center justify-center font-mono text-xs uppercase tracking-widest text-outline/50"
+          aria-hidden="true"
+        >
+          PAGE {{ mobilePage.page + 1 }}
+        </div>
       </div>
 
       <div
-        class="fixed bottom-4 right-4 z-50 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
+        class="fixed bottom-4 right-4 z-50 flex items-center gap-2 border border-outline-variant/40 bg-surface-container-lowest/85 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-on-surface backdrop-blur-sm"
         :style="{ marginBottom: 'env(safe-area-inset-bottom)' }"
       >
-        {{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}
+        <span>{{ currentPage + 1 }} <span class="text-outline">/</span> {{ totalPages }}</span>
+        <span
+          v-if="isServingLocally"
+          class="inline-flex items-center gap-1.5 border-l border-outline-variant/35 pl-2 text-[10px] font-bold uppercase tracking-wider text-primary"
+          :title="`Reading directly from ${activeLocalDeviceName} local disk`"
+        >
+          <span
+            class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+            aria-hidden="true"
+          />
+          <span class="max-w-28 truncate">LOCAL · {{ activeLocalDeviceName }}</span>
+        </span>
+        <span
+          v-else-if="mangaId < 0 && deviceName"
+          class="inline-flex items-center gap-1.5 border-l border-outline-variant/35 pl-2 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant"
+          :title="`Streaming from ${deviceName}`"
+        >
+          <span
+            class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+            aria-hidden="true"
+          />
+          <span class="max-w-28 truncate">{{ deviceName }}</span>
+        </span>
       </div>
     </div>
 
@@ -402,6 +568,28 @@ function handlePagedWheel(event: WheelEvent) {
           </span>
           <span class="text-outline-variant">/</span>
           <span class="text-xs font-bold tracking-tighter text-on-surface">{{ totalPages }}</span>
+          <span
+            v-if="isServingLocally"
+            class="hidden items-center gap-1.5 border-l border-outline-variant/30 pl-2 text-[9px] font-bold uppercase tracking-wider text-primary sm:inline-flex"
+            :title="`Reading directly from ${activeLocalDeviceName} local disk`"
+          >
+            <span
+              class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+              aria-hidden="true"
+            />
+            <span class="max-w-32 truncate">LOCAL · {{ activeLocalDeviceName }}</span>
+          </span>
+          <span
+            v-else-if="mangaId < 0 && deviceName"
+            class="hidden items-center gap-1.5 border-l border-outline-variant/30 pl-2 text-[9px] font-bold uppercase tracking-wider text-on-surface-variant sm:inline-flex"
+            :title="`Streaming from ${deviceName}`"
+          >
+            <span
+              class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+              aria-hidden="true"
+            />
+            <span class="max-w-28 truncate">{{ deviceName }}</span>
+          </span>
         </div>
 
         <button
@@ -419,5 +607,6 @@ function handlePagedWheel(event: WheelEvent) {
         </button>
       </div>
     </nav>
+    </template>
   </div>
 </template>

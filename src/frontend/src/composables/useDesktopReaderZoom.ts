@@ -2,7 +2,7 @@ import { ref, onBeforeUnmount, type Ref } from 'vue'
 
 interface ReaderScrollPage {
   page: number
-  src: string
+  src?: string
 }
 
 interface ReaderScrollPagesRef {

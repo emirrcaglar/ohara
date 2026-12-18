@@ -1,4 +1,5 @@
 import { ref, computed, onMounted, onBeforeUnmount, type Ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import type { Router } from 'vue-router'
 import { usePreferencesStore } from '../stores/preferences'
 import { usePageNavigation } from './usePageNavigation'
@@ -12,12 +13,16 @@ interface ReaderSetupOptions {
   initialPage: number
   rightToLeftSwipe: Ref<boolean>
   scrollReadingForManga: Ref<boolean>
+  fingerprint: Ref<string>
+  localReady: Ref<boolean>
   router: Router
   getPageUrl: (page: number) => string
 }
 
 export function useReaderSetup(options: ReaderSetupOptions) {
   const preferencesStore = usePreferencesStore()
+  const { hasLoaded: preferencesReady } = storeToRefs(preferencesStore)
+  const pageLoadReady = computed(() => preferencesReady.value && options.localReady.value)
 
   const readerRef = ref<HTMLElement | null>(null)
   const viewportWidth = ref(0)
@@ -49,6 +54,8 @@ export function useReaderSetup(options: ReaderSetupOptions) {
     currentPage,
     options.totalPages,
     options.scrollReadingForManga,
+    pageLoadReady,
+    options.fingerprint,
     options.getPageUrl,
   )
 

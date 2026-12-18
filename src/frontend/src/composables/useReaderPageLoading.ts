@@ -1,19 +1,24 @@
 import { onBeforeUnmount, onMounted, ref, shallowReactive, watch, type Ref } from 'vue'
+import { fetchMangaPageResponse } from '../api/localBridge'
 
 const PREFETCH_AHEAD = 5
 const PREFETCH_BEHIND = 5
+const MAX_CONCURRENT_PREFETCH = 2
 
 interface BufferedPage {
   url: string
   controller: AbortController
   src?: string
   objectUrl?: string
+  done?: Promise<void>
 }
 
 export function useReaderPageLoading(
   currentPage: Ref<number>,
   totalPages: Ref<number>,
   scrollReading: Ref<boolean>,
+  ready: Ref<boolean>,
+  fingerprint: Ref<string>,
   getPageUrl: (page: number) => string,
 ) {
   const showPageSkeleton = ref(false)
@@ -21,6 +26,7 @@ export function useReaderPageLoading(
   const bufferedPages = shallowReactive(new Map<number, BufferedPage>())
   const loadedSources = new Set<string>()
   let skeletonTimer: ReturnType<typeof setTimeout> | undefined
+  let prefetchGeneration = 0
 
   function isPageInPrefetchWindow(page: number) {
     return (
@@ -36,36 +42,45 @@ export function useReaderPageLoading(
     if (buffered.objectUrl) URL.revokeObjectURL(buffered.objectUrl)
   }
 
-  async function loadPage(page: number) {
-    if (bufferedPages.has(page)) return
+  function loadPage(page: number): Promise<void> {
+    const existing = bufferedPages.get(page)
+    if (existing) return existing.done ?? Promise.resolve()
 
     const buffered: BufferedPage = { url: getPageUrl(page), controller: new AbortController() }
-    bufferedPages.set(page, buffered)
-    try {
-      // Keep nearby originals ready for display while allowing the browser's
-      // private HTTP cache to serve pages evicted from this bounded buffer.
-      const response = await fetch(buffered.url, {
-        credentials: 'include',
-        cache: 'default',
-        signal: buffered.controller.signal,
-        priority: page === currentPage.value ? 'high' : 'low',
-      })
-      if (!response.ok) throw new Error('Failed to load page')
-      const blob = await response.blob()
-      if (bufferedPages.get(page) !== buffered) return
+    buffered.done = (async () => {
+      try {
+        // Keep nearby originals ready for display while allowing the browser's
+        // private HTTP cache to serve pages evicted from this bounded buffer.
+        const response = await fetchMangaPageResponse(
+          buffered.url,
+          fingerprint.value || undefined,
+          page,
+          {
+            signal: buffered.controller.signal,
+            priority: page === currentPage.value ? 'high' : 'low',
+          },
+        )
+        if (!response.ok) throw new Error('Failed to load page')
+        const blob = await response.blob()
+        if (bufferedPages.get(page) !== buffered) return
 
-      const objectUrl = URL.createObjectURL(blob)
-      bufferedPages.set(page, { ...buffered, src: objectUrl, objectUrl })
-    } catch {
-      if (bufferedPages.get(page) !== buffered) return
-      // Preserve normal image loading/error behavior if buffering fails.
-      bufferedPages.set(page, { ...buffered, src: buffered.url })
-    }
+        const objectUrl = URL.createObjectURL(blob)
+        bufferedPages.set(page, { ...buffered, src: objectUrl, objectUrl })
+      } catch {
+        if (bufferedPages.get(page) !== buffered) return
+        // Preserve normal image loading/error behavior if buffering fails.
+        bufferedPages.set(page, { ...buffered, src: buffered.url })
+      }
+    })()
+    bufferedPages.set(page, buffered)
+    return buffered.done
   }
 
-  function updatePrefetchWindow() {
+  async function updatePrefetchWindow() {
+    const gen = ++prefetchGeneration
     for (const [page, buffered] of bufferedPages) {
       if (
+        !ready.value ||
         scrollReading.value ||
         !isPageInPrefetchWindow(page) ||
         buffered.url !== getPageUrl(page)
@@ -73,17 +88,32 @@ export function useReaderPageLoading(
         releasePage(page, buffered)
       }
     }
-    // Scroll mode keeps its image elements mounted and eagerly loads this same
-    // window, so it can reuse those elements without a second set of requests.
-    if (scrollReading.value || !isPageInPrefetchWindow(currentPage.value)) return
+    // Wait until reading-mode preference has loaded, and skip buffered fetch in scroll mode.
+    if (!ready.value || scrollReading.value || !isPageInPrefetchWindow(currentPage.value)) return
 
-    void loadPage(currentPage.value)
+    // Always finish loading the visible page first so it gets full bandwidth.
+    await loadPage(currentPage.value)
+    if (gen !== prefetchGeneration || scrollReading.value || !ready.value) return
+
+    const queue: number[] = []
     for (let offset = 1; offset <= Math.max(PREFETCH_AHEAD, PREFETCH_BEHIND); offset++) {
       const ahead = currentPage.value + offset
       const behind = currentPage.value - offset
-      if (isPageInPrefetchWindow(ahead)) void loadPage(ahead)
-      if (isPageInPrefetchWindow(behind)) void loadPage(behind)
+      if (isPageInPrefetchWindow(ahead)) queue.push(ahead)
+      if (isPageInPrefetchWindow(behind)) queue.push(behind)
     }
+
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < queue.length && gen === prefetchGeneration && !scrollReading.value && ready.value) {
+        const nextPage = queue[cursor++]
+        if (nextPage === undefined || !isPageInPrefetchWindow(nextPage)) continue
+        await loadPage(nextPage)
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_CONCURRENT_PREFETCH, queue.length) }, () => worker()),
+    )
   }
 
   function getPageSrc(page: number) {
@@ -107,12 +137,13 @@ export function useReaderPageLoading(
   }
 
   function cleanup() {
+    prefetchGeneration++
     clearTimeout(skeletonTimer)
     for (const [page, buffered] of bufferedPages) releasePage(page, buffered)
   }
 
   watch(
-    [() => getPageUrl(currentPage.value), scrollReading],
+    [() => getPageUrl(currentPage.value), scrollReading, ready],
     () => {
       clearTimeout(skeletonTimer)
       showPageSkeleton.value = false
@@ -121,7 +152,7 @@ export function useReaderPageLoading(
         buffered?.url === getPageUrl(currentPage.value) &&
         buffered.src &&
         loadedSources.has(buffered.src)
-      if (!scrollReading.value && !alreadyLoaded) {
+      if (ready.value && !scrollReading.value && !alreadyLoaded) {
         skeletonTimer = setTimeout(() => {
           showPageSkeleton.value = true
         }, 50)
@@ -131,8 +162,10 @@ export function useReaderPageLoading(
   )
 
   watch(
-    [currentPage, totalPages, scrollReading, () => getPageUrl(currentPage.value)],
-    updatePrefetchWindow,
+    [currentPage, totalPages, scrollReading, ready, () => getPageUrl(currentPage.value)],
+    () => {
+      void updatePrefetchWindow()
+    },
     { immediate: true },
   )
 
