@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { ApiError } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
@@ -15,10 +16,16 @@ const localLogin = computed(() => Boolean(chapter.value) || route.query.local ==
 const systemId = ref(localLogin.value ? 'reader' : '')
 const accessKey = ref('')
 const error = ref('')
+const notice = ref(
+  router.options.history.state.justRegistered === true
+    ? 'You’re registered. An admin needs to approve your account before you can sign in.'
+    : '',
+)
 const isLoading = ref(false)
 
 async function handleSubmit() {
   error.value = ''
+  notice.value = ''
   isLoading.value = true
   try {
     await authStore.login(systemId.value, accessKey.value)
@@ -28,7 +35,15 @@ async function handleSubmit() {
       await router.replace(authStore.user?.lan && localLogin.value ? '/library' : '/')
     }
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : 'Authentication failed'
+    if (
+      err instanceof ApiError &&
+      err.status === 403 &&
+      err.message.trim() === 'Account pending approval'
+    ) {
+      notice.value = 'Still waiting on admin approval. Check back later.'
+    } else {
+      error.value = err instanceof Error ? err.message : 'Authentication failed'
+    }
   } finally {
     isLoading.value = false
   }
@@ -75,8 +90,17 @@ async function handleSubmit() {
         <p v-if="localLogin" class="mb-8 text-sm text-on-surface-variant">
           Use the local reader password shown in Ohara’s sharing setup.
         </p>
+        <div role="status">
+          <p
+            v-if="notice"
+            class="mb-6 border-l-4 border-secondary bg-secondary-container/10 p-4 text-sm text-on-surface"
+          >
+            {{ notice }}
+          </p>
+        </div>
         <div
           v-if="error"
+          role="alert"
           class="mb-6 p-4 bg-error-container text-on-error-container text-xs font-bold uppercase border-l-4 border-error"
         >
           {{ error }}

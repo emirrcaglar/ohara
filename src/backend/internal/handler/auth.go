@@ -55,19 +55,19 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !user.IsApproved {
-		if h.Log != nil {
-			h.Log.Warn("[auth] login blocked pending approval username=%s", req.Username)
-		}
-		http.Error(w, "Account pending approval", http.StatusForbidden)
-		return
-	}
-
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		if h.Log != nil {
 			h.Log.Warn("[auth] login failed invalid password username=%s", req.Username)
 		}
 		http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+		return
+	}
+
+	if !user.IsApproved {
+		if h.Log != nil {
+			h.Log.Warn("[auth] login blocked pending approval username=%s", req.Username)
+		}
+		http.Error(w, "Account pending approval", http.StatusForbidden)
 		return
 	}
 

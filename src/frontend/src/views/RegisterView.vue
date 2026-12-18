@@ -16,7 +16,7 @@ async function handleSubmit() {
   isLoading.value = true
   try {
     await authStore.register(systemId.value, accessKey.value)
-    router.push('/login')
+    await router.push({ path: '/login', state: { justRegistered: true } })
   } catch (err: unknown) {
     error.value = err instanceof Error ? err.message : 'Registration failed'
   } finally {
