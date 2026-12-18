@@ -18,15 +18,10 @@ export function fetchLANHistory() {
   return fetchJson<LANReadingHistory[]>('/api/lan/history')
 }
 
-export async function fetchLANReaderStatus() {
-  const response = await fetch(`${lanBridge}status`, {
-    credentials: 'omit',
-    redirect: 'error',
-    headers: lanBridgeHeaders,
-    signal: AbortSignal.timeout(5000),
+export function hideLANHistory(fingerprint: string) {
+  return fetchJson<void>(`/api/lan/history/${encodeURIComponent(fingerprint)}`, {
+    method: 'DELETE',
   })
-  if (!response.ok) throw new Error('Could not reach Ohara on this PC.')
-  return (await response.json()) as { starting: boolean; url?: string }
 }
 
 export function fetchLANChapter(fingerprint: string, signal: AbortSignal) {

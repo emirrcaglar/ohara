@@ -4,11 +4,20 @@ import { useMangaStore } from '../stores/manga'
 import { useUploadStore } from '../stores/upload'
 import { useFolderStore } from '../stores/folder'
 import { useAuthStore } from '../stores/auth'
+import { useDeviceStore } from '../stores/devices'
+import { probeLocalBridge } from '../api/localBridge'
 import type { MangaRow, Folder } from '../types/api'
 import { folderSlug } from './useLibrarySlugs'
 import { matchesMangaSearch } from '../utils/mangaMetadata'
 import { selectFolderCoverChapters } from '../utils/folderCovers'
 import { selectUploadFiles } from '../utils/uploadFiles'
+
+export type LibrarySourceFilter = 'all' | 'server' | number
+
+export interface OfflineNotice {
+  title: string
+  deviceName: string
+}
 
 interface MenuAnchor {
   top: number
@@ -22,9 +31,13 @@ export function useLibraryView() {
   const uploadStore = useUploadStore()
   const folderStore = useFolderStore()
   const auth = useAuthStore()
+  const deviceStore = useDeviceStore()
   const localLibrary = computed(() => auth.user?.lan === true)
 
   const searchQuery = ref('')
+  const sourceFilter = ref<LibrarySourceFilter>('all')
+  const devices = computed(() => deviceStore.devices)
+  const offlineNotice = ref<OfflineNotice | null>(null)
   const scrollContainer = ref<HTMLElement | null>(null)
   const actionError = ref<string | null>(null)
   const actionPending = ref(false)
@@ -67,13 +80,50 @@ export function useLibraryView() {
     if (typeof folder !== 'string') return null
 
     const id = Number(folder)
-    if (Number.isInteger(id) && id > 0) return id
+    if (Number.isInteger(id) && id !== 0) return id
 
     return folderStore.allFolders.find((item) => folderSlug(item) === folder)?.id ?? -1
   })
 
+  function matchesSourceFilter(item: MangaRow, filter: LibrarySourceFilter): boolean {
+    if (filter === 'all') return true
+    if (filter === 'server') {
+      if (!item.sources?.length) return item.id > 0
+      return item.sources.some((s) => s.type === 'server')
+    }
+    return Boolean(item.sources?.some((s) => s.type === 'device' && s.deviceId === filter))
+  }
+
+  const sourceCounts = computed(() => {
+    let server = 0
+    const byDevice = new Map<number, number>()
+    for (const item of mangaStore.items) {
+      if (!item.sources?.length) {
+        if (item.id > 0) server++
+        continue
+      }
+      if (item.sources.some((s) => s.type === 'server')) server++
+      for (const s of item.sources) {
+        if (s.type === 'device' && s.deviceId != null) {
+          byDevice.set(s.deviceId, (byDevice.get(s.deviceId) ?? 0) + 1)
+        }
+      }
+    }
+    return { all: mangaStore.items.length, server, byDevice }
+  })
+
+  const activeSourceLabel = computed(() => {
+    if (sourceFilter.value === 'all') return 'All sources'
+    if (sourceFilter.value === 'server') return 'Server'
+    return devices.value.find((d) => d.id === sourceFilter.value)?.name ?? 'Selected device'
+  })
+
+  const sourceFilteredItems = computed(() =>
+    mangaStore.items.filter((item) => matchesSourceFilter(item, sourceFilter.value)),
+  )
+
   const folderManga = computed(() =>
-    mangaStore.items.filter((item) => item.folderId === currentFolderId.value),
+    sourceFilteredItems.value.filter((item) => item.folderId === currentFolderId.value),
   )
 
   const filteredManga = computed(() =>
@@ -83,16 +133,45 @@ export function useLibraryView() {
 
   const currentFolder = computed(() => folderStore.path.at(-1))
   const folderCoverChapters = computed(() =>
-    selectFolderCoverChapters(mangaStore.items, folderStore.allFolders),
+    selectFolderCoverChapters(sourceFilteredItems.value, folderStore.allFolders),
   )
-  const filteredFolders = computed(() =>
-    folderStore.folders.filter((folder) =>
-      folder.name.toLowerCase().includes(searchQuery.value.trim().toLowerCase()),
-    ),
-  )
+
+  const folderStatusMap = computed(() => {
+    const parentById = new Map<number, number | null>()
+    for (const f of folderStore.allFolders) {
+      parentById.set(f.id, f.parentId)
+    }
+    const status = new Map<number, { hasOnline: boolean; hasAny: boolean; deviceName?: string }>()
+    for (const item of sourceFilteredItems.value) {
+      let fid = item.folderId
+      while (fid !== null) {
+        const entry = status.get(fid) ?? { hasOnline: false, hasAny: false }
+        entry.hasAny = true
+        if (item.online !== false) entry.hasOnline = true
+        if (!entry.deviceName && item.id < 0 && item.deviceName) {
+          entry.deviceName = item.deviceName
+        }
+        status.set(fid, entry)
+        fid = parentById.get(fid) ?? null
+      }
+    }
+    return status
+  })
+
+  const filteredFolders = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    const base = folderStore.folders.filter((folder) => folder.name.toLowerCase().includes(q))
+    if (sourceFilter.value === 'all') return base
+    return base.filter((folder) => folderStatusMap.value.get(folder.id)?.hasAny)
+  })
 
   function clearFilters() {
     searchQuery.value = ''
+    sourceFilter.value = 'all'
+  }
+
+  function dismissOfflineNotice() {
+    offlineNotice.value = null
   }
 
   const hasVisibleMedia = computed(() => filteredManga.value.length > 0)
@@ -125,7 +204,11 @@ export function useLibraryView() {
     uploadStore.setOnComplete(refreshAfterUpload)
     mangaStore.fetchLibrary()
     void folderStore.fetchAll().catch(() => {})
-    if (!localLibrary.value) uploadStore.fetchPendingTransfers()
+    if (!localLibrary.value) {
+      uploadStore.fetchPendingTransfers()
+      void deviceStore.fetchDevices(true).catch(() => {})
+      void probeLocalBridge()
+    }
     window.addEventListener('keydown', handleGlobalKeydown)
   })
 
@@ -135,6 +218,15 @@ export function useLibraryView() {
   })
 
   function openManga(manga: MangaRow) {
+    if (manga.online === false) {
+      offlineNotice.value = {
+        title: manga.title || manga.fileName,
+        deviceName: manga.deviceName || 'its synced device',
+      }
+      return
+    }
+    offlineNotice.value = null
+    actionError.value = null
     router.push({
       path: '/reader',
       query: {
@@ -538,6 +630,13 @@ export function useLibraryView() {
     uploadStore,
     folderStore,
     searchQuery,
+    sourceFilter,
+    sourceCounts,
+    activeSourceLabel,
+    devices,
+    offlineNotice,
+    dismissOfflineNotice,
+    folderStatusMap,
     scrollContainer,
     actionError,
     actionPending,

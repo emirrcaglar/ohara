@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Plus, Upload, X } from 'lucide-vue-next'
+import { Laptop, Plus, Upload, WifiOff, X } from 'lucide-vue-next'
+import { RouterLink } from 'vue-router'
 import { uploadAccept } from '../utils/uploadFiles'
 import VaultHeader from '../components/VaultHeader.vue'
 import FolderCard from '../components/FolderCard.vue'
@@ -17,6 +18,13 @@ const {
   uploadStore,
   folderStore,
   searchQuery,
+  sourceFilter,
+  sourceCounts,
+  activeSourceLabel,
+  devices,
+  offlineNotice,
+  dismissOfflineNotice,
+  folderStatusMap,
   scrollContainer,
   actionError,
   actionPending,
@@ -140,11 +148,84 @@ const activeTransferCount = computed(
 
         <VaultHeader
           :title="currentFolder?.name ?? (localLibrary ? 'LAN library' : 'Library')"
-          :read-only="localLibrary"
-          :folder-count="folderStore.folders.length"
+          :read-only="localLibrary || (currentFolder?.id ?? 0) < 0"
+          :folder-count="filteredFolders.length"
           :media-count="totalMedia"
           @create-folder="openFolderDialog"
         />
+
+        <div
+          v-if="!localLibrary && devices.length > 0"
+          class="mb-4 flex flex-wrap items-center justify-between gap-2 border border-outline-variant/25 bg-surface-container-low p-2"
+        >
+          <div
+            role="group"
+            aria-label="Filter library by source"
+            class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
+          >
+            <button
+              type="button"
+              class="sharp-focus inline-flex shrink-0 items-center gap-2 border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider transition-colors"
+              :class="
+                sourceFilter === 'all'
+                  ? 'border-primary-container bg-primary-container text-on-primary-container'
+                  : 'border-transparent bg-surface-container text-on-surface-variant hover:border-outline-variant/45 hover:text-on-surface'
+              "
+              @click="sourceFilter = 'all'"
+            >
+              <span>All</span>
+              <span class="opacity-75 tabular-nums">{{ sourceCounts.all }}</span>
+            </button>
+            <button
+              type="button"
+              class="sharp-focus inline-flex shrink-0 items-center gap-2 border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider transition-colors"
+              :class="
+                sourceFilter === 'server'
+                  ? 'border-primary-container bg-primary-container text-on-primary-container'
+                  : 'border-transparent bg-surface-container text-on-surface-variant hover:border-outline-variant/45 hover:text-on-surface'
+              "
+              @click="sourceFilter = 'server'"
+            >
+              <span>Server</span>
+              <span class="opacity-75 tabular-nums">{{ sourceCounts.server }}</span>
+            </button>
+            <button
+              v-for="device in devices"
+              :key="device.id"
+              type="button"
+              class="sharp-focus inline-flex shrink-0 items-center gap-2 border px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider transition-colors"
+              :class="
+                sourceFilter === device.id
+                  ? 'border-primary-container bg-primary-container text-on-primary-container'
+                  : 'border-transparent bg-surface-container text-on-surface-variant hover:border-outline-variant/45 hover:text-on-surface'
+              "
+              @click="sourceFilter = device.id"
+            >
+              <span
+                class="h-2 w-2 shrink-0"
+                :class="
+                  device.online
+                    ? sourceFilter === device.id
+                      ? 'bg-on-primary-container'
+                      : 'bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]'
+                    : 'bg-outline-variant/60'
+                "
+                aria-hidden="true"
+              />
+              <span>{{ device.name }}</span>
+              <span class="opacity-75 tabular-nums">
+                {{ sourceCounts.byDevice.get(device.id) ?? device.chapterCount }}
+              </span>
+            </button>
+          </div>
+          <RouterLink
+            to="/settings#pc-library"
+            class="btn-ghost shrink-0 px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-widest"
+          >
+            <Laptop class="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            Devices
+          </RouterLink>
+        </div>
 
         <div class="mb-6 grid">
           <div
@@ -166,6 +247,37 @@ const activeTransferCount = computed(
               class="btn-ghost h-7 w-7 p-0 text-on-surface-variant"
               aria-label="Clear search"
               @click="clearFilters"
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="offlineNotice"
+          role="status"
+          class="mb-4 flex flex-wrap items-center justify-between gap-3 border border-outline-variant/40 border-l-4 border-l-secondary bg-surface-container-low px-4 py-3 text-sm"
+        >
+          <div class="flex min-w-0 items-center gap-3">
+            <WifiOff class="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+            <p class="min-w-0 text-on-surface-variant">
+              <strong class="text-on-surface">{{ offlineNotice.title }}</strong> is stored on
+              <strong class="text-on-surface">{{ offlineNotice.deviceName }}</strong
+              >, which is currently offline. Turn on that device and open Ohara to read it.
+            </p>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <RouterLink
+              to="/settings#pc-library"
+              class="btn-secondary px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider"
+            >
+              Check devices
+            </RouterLink>
+            <button
+              type="button"
+              class="btn-icon h-8 w-8"
+              aria-label="Dismiss offline notice"
+              @click="dismissOfflineNotice"
             >
               <X class="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -214,7 +326,14 @@ const activeTransferCount = computed(
                 :key="folder.id"
                 :folder="folder"
                 :cover-chapter="folderCoverChapters.get(folder.id)"
-                :read-only="localLibrary"
+                :read-only="localLibrary || folder.id < 0"
+                :offline="
+                  Boolean(
+                    folderStatusMap.get(folder.id)?.hasAny &&
+                      !folderStatusMap.get(folder.id)?.hasOnline,
+                  )
+                "
+                :source-label="folder.id < 0 ? folderStatusMap.get(folder.id)?.deviceName : undefined"
                 @open="openFolder"
                 @rename="renameFolder"
                 @move="moveFolder"
@@ -239,8 +358,8 @@ const activeTransferCount = computed(
                 :key="`manga-${manga.id}`"
                 :manga="manga"
                 :coverUrl="getMangaCoverUrl(manga.id)"
-                :read-only="localLibrary"
-                category="MANGA_ARCHIVE"
+                :read-only="localLibrary || manga.id < 0"
+                :category="manga.id < 0 ? 'DEVICE_SYNC' : 'MANGA_ARCHIVE'"
                 :stats="`${manga.currentPage} / ${manga.pageCount} PAGES`"
                 @click="openManga"
                 @move="moveMedia"
@@ -255,17 +374,23 @@ const activeTransferCount = computed(
             <span class="material-symbols-outlined mb-5 text-5xl text-primary" aria-hidden="true"
               >folder_open</span
             >
-            <template v-if="searchQuery">
+            <template v-if="searchQuery || sourceFilter !== 'all'">
               <h2 class="text-2xl font-bold uppercase tracking-tight">No matching items</h2>
               <p class="mt-3 text-sm text-on-surface-variant">
-                Try another search or show all manga in this folder.
+                <template v-if="sourceFilter !== 'all' && !searchQuery">
+                  No chapters from <strong class="text-on-surface">{{ activeSourceLabel }}</strong>
+                  in this folder.
+                </template>
+                <template v-else>
+                  Try another search or show all sources in this folder.
+                </template>
               </p>
               <button
                 type="button"
                 class="btn-primary mt-6 px-4 py-3 text-xs font-bold uppercase tracking-wider"
                 @click="clearFilters"
               >
-                Clear filters
+                Show all sources
               </button>
             </template>
             <template v-else-if="localLibrary">
@@ -277,16 +402,26 @@ const activeTransferCount = computed(
             <template v-else>
               <h2 class="text-2xl font-bold uppercase tracking-tight">Room for your collection</h2>
               <p class="mt-3 text-sm text-on-surface-variant">
-                Create a folder or upload CBZ archives to get started here.
+                Upload CBZ archives to this server or connect your PC or laptop to stream your local
+                folders.
               </p>
-              <button
-                type="button"
-                class="btn-primary mt-6 px-4 py-3 text-xs font-bold uppercase tracking-wider"
-                @click="openFilePicker"
-              >
-                <Upload class="h-4 w-4" aria-hidden="true" />
-                Upload files
-              </button>
+              <div class="mt-6 flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  class="btn-primary px-4 py-3 text-xs font-bold uppercase tracking-wider"
+                  @click="openFilePicker"
+                >
+                  <Upload class="h-4 w-4" aria-hidden="true" />
+                  Upload files
+                </button>
+                <RouterLink
+                  to="/settings#pc-library"
+                  class="btn-secondary px-4 py-3 text-xs font-bold uppercase tracking-wider"
+                >
+                  <Laptop class="h-4 w-4 text-primary" aria-hidden="true" />
+                  Connect a device
+                </RouterLink>
+              </div>
             </template>
           </div>
         </div>

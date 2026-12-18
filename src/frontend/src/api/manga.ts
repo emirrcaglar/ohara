@@ -5,6 +5,10 @@ export async function fetchMangaLibrary(): Promise<MangaLibraryResponse> {
   return fetchJson<MangaLibraryResponse>(`${API_BASE}/manga`)
 }
 
+export function hideMangaFromHome(id: number) {
+  return fetchJson<void>(`${API_BASE}/manga/${id}/history`, { method: 'DELETE' })
+}
+
 export async function fetchMangaInfo(id: number): Promise<MangaInfo> {
   return fetchJson<MangaInfo>(`${API_BASE}/manga/${id}/info`)
 }

@@ -4,7 +4,13 @@ import type { Folder, MangaRow } from '../types/api'
 import { getMangaCoverUrl } from '../api/manga'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
 
-const props = defineProps<{ folder: Folder; coverChapter?: MangaRow; readOnly?: boolean }>()
+const props = defineProps<{
+  folder: Folder
+  coverChapter?: MangaRow
+  readOnly?: boolean
+  offline?: boolean
+  sourceLabel?: string
+}>()
 const emit = defineEmits<{
   open: [folder: Folder]
   rename: [folder: Folder]
@@ -61,7 +67,12 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
           v-if="coverUrl && !coverFailed"
           :src="coverUrl"
           alt=""
-          class="absolute inset-0 h-full w-full object-cover opacity-80 grayscale transition-[filter,opacity,transform] duration-200 group-hover:scale-[1.02] group-hover:opacity-100 group-hover:grayscale-0"
+          class="absolute inset-0 h-full w-full object-cover grayscale transition-[filter,opacity,transform] duration-200"
+          :class="
+            offline
+              ? 'opacity-45'
+              : 'opacity-80 group-hover:scale-[1.02] group-hover:opacity-100 group-hover:grayscale-0'
+          "
           loading="lazy"
           decoding="async"
           @error="coverFailed = true"
@@ -82,10 +93,24 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
           }}</span>
         </div>
         <span
-          v-if="coverUrl && !coverFailed && hasReadingHistory"
+          v-if="offline"
+          class="absolute bottom-2 left-2 inline-flex items-center gap-1.5 border border-outline-variant/40 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface-variant backdrop-blur-sm"
+        >
+          <span class="h-1.5 w-1.5 shrink-0 bg-outline" aria-hidden="true" />
+          Offline
+        </span>
+        <span
+          v-else-if="coverUrl && !coverFailed && hasReadingHistory"
           class="absolute bottom-2 left-2 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
           >Latest read</span
         >
+        <span
+          v-else-if="sourceLabel"
+          class="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
+        >
+          <span class="h-1.5 w-1.5 shrink-0 bg-primary-container" aria-hidden="true" />
+          <span class="truncate">{{ sourceLabel }}</span>
+        </span>
       </div>
       <div class="flex w-full min-w-0 flex-1 flex-col p-3">
         <h3

@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowRight, BookOpen, History, RefreshCw } from 'lucide-vue-next'
+import { ArrowRight, BookOpen, History, RefreshCw, WifiOff, X } from 'lucide-vue-next'
 import { RouterLink } from 'vue-router'
-import { fetchMangaLibrary, getMangaCoverUrl } from '../api/manga'
-import { fetchLANHistory, type LANReadingHistory } from '../api/lan'
-import LANReadButton from '../components/LANReadButton.vue'
+import { fetchMangaLibrary, getMangaCoverUrl, hideMangaFromHome } from '../api/manga'
+import { fetchLANHistory, hideLANHistory, type LANReadingHistory } from '../api/lan'
 import { useAuthStore } from '../stores/auth'
 import type { MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
@@ -18,6 +17,7 @@ const chapters = computed(() =>
     .filter(
       (chapter): chapter is HistoryChapter & { updatedAt: string } =>
         chapter.pageCount > 0 &&
+        !chapter.hiddenFromHome &&
         typeof chapter.updatedAt === 'string' &&
         Number.isFinite(Date.parse(chapter.updatedAt)),
     )
@@ -26,6 +26,8 @@ const chapters = computed(() =>
 )
 const loading = ref(true)
 const error = ref(false)
+const removing = ref(new Set<number>())
+const removalError = ref('')
 const failedCovers = ref(new Set<number>())
 const latest = computed(() => chapters.value[0])
 const earlier = computed(() => chapters.value.slice(1))
@@ -60,12 +62,32 @@ async function loadHistory() {
       fetchMangaLibrary(),
       auth.user?.lan ? Promise.resolve([]) : fetchLANHistory(),
     ])
-    library.value = [...hosted.items, ...lan.map(localHistoryChapter)]
+    const knownFingerprints = new Set(
+      hosted.items.map((item) => item.fingerprint).filter((fp): fp is string => Boolean(fp)),
+    )
+    const remainingLAN = lan.filter((entry) => !knownFingerprints.has(entry.fingerprint))
+    library.value = [...hosted.items, ...remainingLAN.map(localHistoryChapter)]
     failedCovers.value.clear()
   } catch {
     error.value = true
   } finally {
     loading.value = false
+  }
+}
+
+async function removeFromHome(chapter: HistoryChapter) {
+  const fingerprint = chapter.lanFingerprint
+  if (removing.value.has(chapter.id)) return
+
+  removing.value.add(chapter.id)
+  removalError.value = ''
+  try {
+    await (fingerprint ? hideLANHistory(fingerprint) : hideMangaFromHome(chapter.id))
+    library.value = library.value.filter((entry) => entry.id !== chapter.id)
+  } catch {
+    removalError.value = `Couldn’t remove “${chapter.fileName || chapter.title}” from Home. Try again.`
+  } finally {
+    removing.value.delete(chapter.id)
   }
 }
 
@@ -75,6 +97,14 @@ function pageNumber(chapter: MangaRow) {
 
 function progress(chapter: MangaRow) {
   return chapter.pageCount > 0 ? Math.round((pageNumber(chapter) / chapter.pageCount) * 100) : 0
+}
+
+function isOffline(chapter: HistoryChapter) {
+  return chapter.online === false
+}
+
+function isReadable(chapter: HistoryChapter) {
+  return !chapter.lanFingerprint && !isOffline(chapter)
 }
 
 function readerLink(chapter: MangaRow) {
@@ -116,6 +146,8 @@ onMounted(loadHistory)
           />
         </RouterLink>
       </header>
+
+      <p v-if="removalError" role="alert" class="mb-6 text-sm text-error">{{ removalError }}</p>
 
       <div
         v-if="loading"
@@ -159,10 +191,14 @@ onMounted(loadHistory)
       </div>
 
       <template v-else>
-        <component
-          :is="latest.lanFingerprint ? 'article' : RouterLink"
-          v-bind="latest.lanFingerprint ? {} : { to: readerLink(latest) }"
-          class="home-link group mb-12 grid border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color] duration-150 hover:border-outline-variant/60 hover:bg-surface-container-high sm:grid-cols-[minmax(0,1fr)_2fr] lg:grid-cols-[minmax(0,1fr)_3fr]"
+        <article
+          :key="latest.lanFingerprint ?? latest.id"
+          class="group relative mb-12 grid border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color] duration-150 sm:grid-cols-[minmax(0,1fr)_2fr] lg:grid-cols-[minmax(0,1fr)_3fr]"
+          :class="
+            isOffline(latest)
+              ? 'opacity-85'
+              : 'hover:border-outline-variant/60 hover:bg-surface-container-high'
+          "
         >
           <div
             class="relative flex aspect-3/4 max-h-80 items-center justify-center overflow-hidden bg-surface-container-lowest sm:max-h-none"
@@ -172,10 +208,28 @@ onMounted(loadHistory)
               v-if="!latest.lanFingerprint && !failedCovers.has(latest.id)"
               :src="getMangaCoverUrl(latest.id)"
               alt=""
-              class="relative h-full w-full object-cover"
+              class="relative h-full w-full object-cover transition-opacity"
+              :class="isOffline(latest) ? 'opacity-50 grayscale' : ''"
               decoding="async"
               @error="failedCovers.add(latest.id)"
             />
+            <span
+              v-if="isOffline(latest)"
+              class="absolute bottom-3 left-3 inline-flex items-center gap-1.5 border border-outline-variant/40 bg-surface-container-lowest/90 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-on-surface-variant backdrop-blur-sm"
+            >
+              <span class="h-2 w-2 shrink-0 bg-outline" aria-hidden="true" />
+              Offline · {{ latest.deviceName || 'Device' }}
+            </span>
+            <span
+              v-else-if="latest.id < 0 && latest.deviceName"
+              class="absolute bottom-3 left-3 inline-flex items-center gap-1.5 border border-outline-variant/35 bg-surface-container-lowest/90 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
+            >
+              <span
+                class="h-2 w-2 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+                aria-hidden="true"
+              />
+              {{ latest.deviceName }}
+            </span>
           </div>
           <div class="flex min-w-0 flex-col items-start justify-between gap-8 p-6 md:p-8 lg:p-10">
             <div class="w-full">
@@ -186,7 +240,8 @@ onMounted(loadHistory)
               </p>
               <h2
                 :title="latest.fileName || latest.title"
-                class="break-words text-2xl font-bold uppercase leading-tight tracking-tighter group-hover:text-primary md:text-4xl"
+                class="break-words text-2xl font-bold uppercase leading-tight tracking-tighter md:text-4xl"
+                :class="isOffline(latest) ? 'text-on-surface-variant' : 'group-hover:text-primary'"
               >
                 {{ mangaTitle(latest) }}
               </h2>
@@ -194,6 +249,13 @@ onMounted(loadHistory)
                 {{ mangaSubtitle(latest) }}
               </p>
               <p v-if="latest.lanFingerprint" class="mt-3 text-sm text-secondary">On your PC</p>
+              <p
+                v-else-if="isOffline(latest)"
+                class="mt-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-on-surface-variant"
+              >
+                <WifiOff class="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
+                {{ latest.deviceName || 'Device' }} is offline
+              </p>
               <time
                 :datetime="latest.updatedAt"
                 class="mt-4 block text-xs text-on-surface-variant"
@@ -217,18 +279,42 @@ onMounted(loadHistory)
                   :style="{ width: `${progress(latest)}%` }"
                 ></div>
               </div>
-              <span
-                v-if="!latest.lanFingerprint"
-                class="inline-flex items-center gap-3 border border-primary-container bg-primary-container px-6 py-3.5 text-xs font-bold uppercase tracking-wider text-on-primary-container transition-colors duration-150 group-hover:border-primary group-hover:bg-primary group-hover:text-on-primary"
-                >Resume reading
-                <ArrowRight
-                  class="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
-                  aria-hidden="true"
-              /></span>
-              <LANReadButton v-else :fingerprint="latest.lanFingerprint" featured />
+              <div
+                class="flex flex-wrap items-center gap-3"
+                :class="{ 'justify-end': latest.lanFingerprint }"
+              >
+                <RouterLink
+                  v-if="isReadable(latest)"
+                  :to="readerLink(latest)"
+                  class="home-link btn-primary px-6 py-3.5 text-xs font-bold uppercase tracking-wider"
+                >
+                  Resume reading
+                  <ArrowRight
+                    class="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </RouterLink>
+                <RouterLink
+                  v-else-if="isOffline(latest)"
+                  to="/settings#pc-library"
+                  class="btn-secondary relative z-10 px-5 py-3 text-xs font-bold uppercase tracking-wider"
+                >
+                  Check devices
+                </RouterLink>
+                <button
+                  type="button"
+                  class="btn-icon relative z-10 size-9 shrink-0 hover:text-error"
+                  title="Remove from Home"
+                  :aria-label="`Remove from Home (${latest.fileName || latest.title})`"
+                  :disabled="removing.has(latest.id)"
+                  @click="removeFromHome(latest)"
+                >
+                  <X class="size-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
-        </component>
+        </article>
 
         <section v-if="earlier.length" aria-labelledby="earlier-title">
           <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -240,12 +326,15 @@ onMounted(loadHistory)
             >
           </div>
           <div class="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-6 xl:grid-cols-4">
-            <component
+            <article
               v-for="chapter in earlier"
               :key="chapter.lanFingerprint ?? chapter.id"
-              :is="chapter.lanFingerprint ? 'article' : RouterLink"
-              v-bind="chapter.lanFingerprint ? {} : { to: readerLink(chapter) }"
-              class="home-link group flex min-w-0 flex-col border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color] duration-150 hover:border-outline-variant/60 hover:bg-surface-container-high"
+              class="group relative flex min-w-0 flex-col border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color,opacity] duration-150"
+              :class="
+                isOffline(chapter)
+                  ? 'opacity-70'
+                  : 'hover:border-outline-variant/60 hover:bg-surface-container-high'
+              "
             >
               <div
                 class="relative flex aspect-3/4 items-center justify-center overflow-hidden bg-surface-container-lowest"
@@ -256,6 +345,7 @@ onMounted(loadHistory)
                   :src="getMangaCoverUrl(chapter.id)"
                   alt=""
                   class="relative h-full w-full object-cover"
+                  :class="isOffline(chapter) ? 'opacity-50 grayscale' : ''"
                   loading="lazy"
                   decoding="async"
                   @error="failedCovers.add(chapter.id)"
@@ -265,21 +355,42 @@ onMounted(loadHistory)
                   class="absolute right-2 top-2 bg-secondary-container px-2 py-1 text-[10px] font-bold uppercase text-on-secondary-container"
                   >Last page reached</span
                 >
+                <span
+                  v-if="isOffline(chapter)"
+                  class="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/40 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface-variant backdrop-blur-sm"
+                >
+                  <span class="h-1.5 w-1.5 shrink-0 bg-outline" aria-hidden="true" />
+                  <span class="truncate">Offline · {{ chapter.deviceName || 'Device' }}</span>
+                </span>
+                <span
+                  v-else-if="chapter.id < 0 && chapter.deviceName"
+                  class="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
+                >
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate">{{ chapter.deviceName }}</span>
+                </span>
               </div>
               <div class="flex flex-1 flex-col gap-3 p-3 md:p-5">
                 <h3
                   :title="chapter.fileName || chapter.title"
-                  class="break-words text-sm font-bold uppercase leading-snug tracking-tight group-hover:text-primary md:text-base"
+                  class="break-words text-sm font-bold uppercase leading-snug tracking-tight md:text-base"
+                  :class="isOffline(chapter) ? 'text-on-surface-variant' : 'group-hover:text-primary'"
                 >
-                  {{ mangaTitle(chapter) }}
+                  <template v-if="!isReadable(chapter)">{{ mangaTitle(chapter) }}</template>
+                  <RouterLink v-else :to="readerLink(chapter)" class="home-link">
+                    {{ mangaTitle(chapter) }}
+                  </RouterLink>
                 </h3>
                 <p v-if="mangaSubtitle(chapter)" class="text-xs text-on-surface-variant">
                   {{ mangaSubtitle(chapter) }}
                 </p>
-                <p v-if="chapter.lanFingerprint" class="text-xs text-secondary">On your PC</p>
                 <time :datetime="chapter.updatedAt" class="text-xs text-on-surface-variant">{{
                   readDate(chapter.updatedAt)
                 }}</time>
+                <p v-if="chapter.lanFingerprint" class="text-xs text-secondary">On your PC</p>
                 <div class="mt-auto pt-2">
                   <div class="mb-3 h-1 bg-surface-container-highest" aria-hidden="true">
                     <div
@@ -290,19 +401,21 @@ onMounted(loadHistory)
                   <div
                     class="flex items-center justify-between gap-2 text-xs text-on-surface-variant"
                   >
-                    <span>Page {{ pageNumber(chapter) }} / {{ chapter.pageCount }}</span
-                    ><ArrowRight
-                      v-if="!chapter.lanFingerprint"
-                      class="h-4 w-4 shrink-0 text-primary transition-transform duration-150 group-hover:translate-x-0.5"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div v-if="chapter.lanFingerprint" class="mt-2">
-                    <LANReadButton :fingerprint="chapter.lanFingerprint" />
+                    <span>Page {{ pageNumber(chapter) }} / {{ chapter.pageCount }}</span>
+                    <button
+                      type="button"
+                      class="btn-icon relative z-10 size-8 shrink-0 hover:text-error"
+                      title="Remove from Home"
+                      :aria-label="`Remove from Home (${chapter.fileName || chapter.title})`"
+                      :disabled="removing.has(chapter.id)"
+                      @click="removeFromHome(chapter)"
+                    >
+                      <X class="size-4" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
               </div>
-            </component>
+            </article>
           </div>
         </section>
       </template>
@@ -311,7 +424,13 @@ onMounted(loadHistory)
 </template>
 
 <style scoped>
-.home-link:focus-visible {
+.home-link::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.home-link:focus-visible::after {
   outline: 2px solid var(--color-primary);
   outline-offset: 4px;
 }
