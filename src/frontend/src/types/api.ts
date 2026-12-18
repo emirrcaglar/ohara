@@ -26,6 +26,13 @@ export interface MangaRelease {
   parserVersion: string
 }
 
+export interface MangaSource {
+  type: 'server' | 'device'
+  deviceId?: number
+  deviceName?: string
+  online: boolean
+}
+
 export interface MangaRow extends MangaRelease {
   id: number
   folderId: number | null
@@ -35,6 +42,12 @@ export interface MangaRow extends MangaRelease {
   currentPage: number
   fileExtension: string
   updatedAt: string | null
+  hiddenFromHome?: boolean
+  deviceId?: number
+  deviceName?: string
+  online?: boolean
+  fingerprint?: string
+  sources?: MangaSource[]
 }
 
 export type ChapterSummary = Pick<MangaRow, 'id' | 'title' | 'fileName' | 'metadata' | 'pageCount'>
@@ -48,6 +61,9 @@ export interface MangaInfo extends MangaRelease {
   pageCount: number
   currentPage: number
   pages: MangaPage[]
+  deviceName?: string
+  online?: boolean
+  fingerprint?: string
 }
 
 export interface MangaPage {

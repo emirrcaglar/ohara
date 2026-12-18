@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { House, Library, Settings, Terminal, ShieldCheck } from 'lucide-vue-next'
+import { House, Laptop, Library, Settings, Terminal, ShieldCheck } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
+import { useDeviceStore } from '../stores/devices'
 import { getUserPfpUrl } from '../utils/userPfp'
 import UserModal from './UserModal.vue'
 
@@ -15,6 +16,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const route = useRoute()
 const authStore = useAuthStore()
+const deviceStore = useDeviceStore()
 
 const navItems = [
   { name: 'Home', icon: House, path: '/' },
@@ -25,6 +27,12 @@ const navItems = [
 
 const showUserModal = ref(false)
 const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
+
+onMounted(() => {
+  if (!authStore.user?.lan && !deviceStore.hasLoaded) {
+    void deviceStore.fetchDevices(true).catch(() => {})
+  }
+})
 </script>
 
 <template>
@@ -58,6 +66,47 @@ const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
         <span class="uppercase tracking-tight text-sm">{{ item.name }}</span>
       </RouterLink>
     </nav>
+
+    <div v-if="!authStore.user?.lan && deviceStore.devices.length > 0" class="px-4 pb-3">
+      <RouterLink
+        to="/settings#pc-library"
+        class="sharp-focus group flex w-full items-center justify-between gap-3 border border-outline-variant/30 border-l-2 bg-surface-container px-3.5 py-2.5 text-left transition-[background-color,border-color] duration-150 hover:border-outline/60 hover:bg-surface-container-high"
+        :class="
+          deviceStore.onlineCount > 0
+            ? 'border-l-primary-container'
+            : 'border-l-outline-variant/50'
+        "
+        @click="emit('close')"
+      >
+        <div class="flex min-w-0 items-center gap-2.5">
+          <span
+            class="h-2 w-2 shrink-0"
+            :class="
+              deviceStore.onlineCount > 0
+                ? 'bg-primary-container shadow-[0_0_8px_var(--color-primary-container)]'
+                : 'bg-outline-variant/60'
+            "
+            aria-hidden="true"
+          />
+          <div class="min-w-0">
+            <p class="font-mono text-[10px] font-bold uppercase tracking-widest text-on-surface">
+              {{ deviceStore.onlineCount }}/{{ deviceStore.devices.length }} Devices
+            </p>
+            <p class="truncate text-[10px] text-on-surface-variant">
+              {{
+                deviceStore.onlineCount > 0
+                  ? 'Streaming to library'
+                  : 'All synced devices offline'
+              }}
+            </p>
+          </div>
+        </div>
+        <Laptop
+          class="h-3.5 w-3.5 shrink-0 text-outline transition-colors group-hover:text-primary"
+          aria-hidden="true"
+        />
+      </RouterLink>
+    </div>
 
     <div v-if="authStore.user?.role === 'admin'" class="px-4 pb-3">
       <RouterLink

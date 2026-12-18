@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { fetchJson } from '../api/client'
+import { useDeviceStore } from './devices'
 
 export interface User {
   id: number
@@ -65,6 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
     await fetchJson('/api/auth/logout', { method: 'POST' })
     user.value = null
     isAuthenticated.value = false
+    useDeviceStore().reset()
   }
 
   return {
