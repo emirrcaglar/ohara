@@ -118,6 +118,7 @@ type lanOptions struct {
 	onSyncStatus                     func(connected bool, chapters int, errMsg string)
 	onScanProgress                   func(lanlibrary.ScanProgress)
 	onLibrary                        func(*lanlibrary.Library)
+	onRescan                         func(func())
 }
 
 func serveLAN(parent context.Context, options lanOptions, ready func(string)) error {
@@ -177,11 +178,34 @@ func serveLAN(parent context.Context, options lanOptions, ready func(string)) er
 		defer options.onLibrary(nil)
 	}
 
+	watchCh := make(chan struct{}, 1)
+	manualCh := make(chan struct{}, 1)
+	triggerWatch := func() {
+		select {
+		case watchCh <- struct{}{}:
+		default:
+		}
+	}
+	triggerManual := func() {
+		select {
+		case manualCh <- struct{}{}:
+		default:
+		}
+	}
+	if options.onRescan != nil {
+		options.onRescan(triggerManual)
+		defer options.onRescan(nil)
+	}
+
 	var workers sync.WaitGroup
-	workers.Add(1)
+	workers.Add(2)
 	go func() {
 		defer workers.Done()
-		runLANWorker(ctx, log, "rescan", 30*time.Second, library.Scan, false)
+		runRescanWorker(ctx, log, library.Scan, watchCh, manualCh, 30*time.Second)
+	}()
+	go func() {
+		defer workers.Done()
+		lanlibrary.WatchFolders(ctx, options.folders, triggerWatch)
 	}()
 
 	if remote != nil {
@@ -368,6 +392,58 @@ func runLANWorker(ctx context.Context, log *logger.Logger, name string, interval
 		select {
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			do()
+		}
+	}
+}
+
+// runRescanWorker serializes all folder scans (OS watcher events with debounce,
+// manual rescan triggers, and a periodic fallback ticker).
+func runRescanWorker(
+	ctx context.Context,
+	log *logger.Logger,
+	scan func(context.Context) error,
+	watchCh <-chan struct{},
+	manualCh <-chan struct{},
+	interval time.Duration,
+) {
+	do := func() {
+		if err := scan(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("[lan] rescan failed: %v", err)
+		}
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	var debounce *time.Timer
+	var debounceC <-chan time.Time
+	stopDebounce := func() {
+		if debounce != nil {
+			debounce.Stop()
+			debounce = nil
+			debounceC = nil
+		}
+	}
+	defer stopDebounce()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-watchCh:
+			if debounce == nil {
+				debounce = time.NewTimer(1500 * time.Millisecond)
+				debounceC = debounce.C
+			} else {
+				debounce.Reset(1500 * time.Millisecond)
+			}
+		case <-debounceC:
+			stopDebounce()
+			do()
+		case <-manualCh:
+			stopDebounce()
+			do()
 		case <-ticker.C:
 			do()
 		}

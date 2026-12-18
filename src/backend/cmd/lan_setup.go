@@ -50,6 +50,7 @@ type lanSetupUI struct {
 	mu        sync.Mutex
 	config    savedLANSetup
 	library   *lanlibrary.Library
+	rescan    func()
 	running   bool
 	connected bool
 	chapters  int
@@ -388,6 +389,13 @@ func (ui *lanSetupUI) start() {
 				ui.library = lib
 			}
 		},
+		onRescan: func(trigger func()) {
+			ui.mu.Lock()
+			defer ui.mu.Unlock()
+			if ctx.Err() == nil || trigger == nil {
+				ui.rescan = trigger
+			}
+		},
 	}
 	if options.server != "" {
 		options.token = ui.token(ui.config)
@@ -510,8 +518,19 @@ func (ui *lanSetupUI) setupAPI(mux *http.ServeMux, prefix, origin string, shutdo
 	})
 	mux.HandleFunc("POST "+prefix+"choose", chooseLANFolder)
 	mux.HandleFunc("POST "+prefix+"autostart", ui.handleAutoStart)
+	mux.HandleFunc("POST "+prefix+"rescan", ui.handleRescan)
 	mux.HandleFunc("GET "+prefix+"catalog", ui.handleLocalCatalog)
 	mux.HandleFunc("GET "+prefix+"page/{fingerprint}/{page}", ui.handleLocalPage)
+}
+
+func (ui *lanSetupUI) handleRescan(w http.ResponseWriter, _ *http.Request) {
+	ui.mu.Lock()
+	trigger := ui.rescan
+	ui.mu.Unlock()
+	if trigger != nil {
+		trigger()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (ui *lanSetupUI) handleLocalCatalog(w http.ResponseWriter, _ *http.Request) {

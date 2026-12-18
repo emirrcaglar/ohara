@@ -11,6 +11,7 @@ import {
   LoaderCircle,
   Play,
   Power,
+  RefreshCw,
   Square,
   Wifi,
 } from 'lucide-vue-next'
@@ -60,6 +61,7 @@ const syncEnabled = ref(true)
 const enableLAN = ref(false)
 const autoStart = ref(false)
 const updatingAutoStart = ref(false)
+const rescanning = ref(false)
 const creatingToken = ref(false)
 const error = ref('')
 const connecting = ref(true)
@@ -337,6 +339,25 @@ async function reregisterDevice() {
   }
 }
 
+async function triggerRescan() {
+  if (rescanning.value || busy.value) return
+  rescanning.value = true
+  error.value = ''
+  try {
+    await request('rescan', { method: 'POST' })
+    setTimeout(() => {
+      if (!controller.signal.aborted) {
+        void refresh()
+        emit('updated')
+      }
+      rescanning.value = false
+    }, 1000)
+  } catch (err) {
+    rescanning.value = false
+    if (!controller.signal.aborted) error.value = (err as Error).message
+  }
+}
+
 async function copyField(value: string, field: 'url' | 'password', selector?: string) {
   if (!value) return
   try {
@@ -544,6 +565,19 @@ onBeforeUnmount(() => {
           >
             Open library <ArrowUpRight class="h-4 w-4" aria-hidden="true" />
           </a>
+          <button
+            type="button"
+            class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
+            :disabled="busy || rescanning"
+            @click="triggerRescan"
+          >
+            <RefreshCw
+              class="h-3.5 w-3.5 text-primary"
+              :class="rescanning ? 'animate-spin' : ''"
+              aria-hidden="true"
+            />
+            {{ rescanning ? 'Rescanning…' : 'Rescan folder' }}
+          </button>
           <button
             type="button"
             class="btn-danger-outline px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
