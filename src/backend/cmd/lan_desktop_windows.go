@@ -14,12 +14,18 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+const autoStartRunKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+const autoStartValueName = "OharaCompanion"
+
 func installLANCompanion() (bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return false, err
 	}
 	if filepath.Base(filepath.Dir(executable)) == "dist" {
+		if isAutoStartEnabled() {
+			_ = setAutoStartExecutable(executable, true)
+		}
 		return false, registerLANCompanion(executable)
 	}
 	cache, err := os.UserCacheDir()
@@ -28,6 +34,9 @@ func installLANCompanion() (bool, error) {
 	}
 	dir := filepath.Join(cache, "Ohara")
 	if strings.EqualFold(filepath.Dir(executable), dir) {
+		if isAutoStartEnabled() {
+			_ = setAutoStartExecutable(executable, true)
+		}
 		return false, registerLANCompanion(executable)
 	}
 	installed, err := copyLANCompanion(executable, dir)
@@ -36,6 +45,9 @@ func installLANCompanion() (bool, error) {
 	}
 	if err := registerLANCompanion(installed); err != nil {
 		return false, err
+	}
+	if isAutoStartEnabled() {
+		_ = setAutoStartExecutable(installed, true)
 	}
 	return true, exec.Command(installed, lanSetupProtocol).Start()
 }
@@ -95,4 +107,46 @@ func registerLANCompanion(executable string) error {
 		return err
 	}
 	return base.SetStringValue("URL Protocol", "")
+}
+
+func isAutoStartEnabled() bool {
+	key, err := registry.OpenKey(registry.CURRENT_USER, autoStartRunKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+	val, _, err := key.GetStringValue(autoStartValueName)
+	return err == nil && strings.TrimSpace(val) != ""
+}
+
+func setAutoStart(enabled bool) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return setAutoStartExecutable(executable, enabled)
+}
+
+func setAutoStartExecutable(executable string, enabled bool) error {
+	if !enabled {
+		key, err := registry.OpenKey(registry.CURRENT_USER, autoStartRunKey, registry.SET_VALUE)
+		if err != nil {
+			if errors.Is(err, registry.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		defer key.Close()
+		err = key.DeleteValue(autoStartValueName)
+		if errors.Is(err, registry.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, autoStartRunKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.SetStringValue(autoStartValueName, `"`+executable+`" `+lanSetupProtocol)
 }

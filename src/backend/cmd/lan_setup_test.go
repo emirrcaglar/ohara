@@ -41,7 +41,7 @@ func TestLANSetupSavesFolderAndStartsReader(t *testing.T) {
 	}
 	setup := newUI()
 	server := httptest.NewUnstartedServer(nil)
-	server.Config.Handler = setup.routes(server.Listener.Addr().String(), prefix, origin)
+	server.Config.Handler = setup.routes(server.Listener.Addr().String(), prefix, origin, nil)
 	server.Start()
 	t.Cleanup(server.Close)
 

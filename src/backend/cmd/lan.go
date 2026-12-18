@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"ohara/src/internal/db"
+	"ohara/src/internal/devicesync"
 	"ohara/src/internal/lanlibrary"
 	"ohara/src/internal/lansync"
 	"ohara/src/internal/logger"
@@ -38,13 +40,22 @@ func (folders *shareFolders) Set(path string) error {
 }
 
 func runLAN(args []string) error {
-	flags := flag.NewFlagSet("ohara lan", flag.ContinueOnError)
+	return runDeviceCommand("ohara lan", args, false)
+}
+
+func runSync(args []string) error {
+	return runDeviceCommand("ohara sync", args, true)
+}
+
+func runDeviceCommand(cmdName string, args []string, serverSyncDefault bool) error {
+	flags := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	var folders shareFolders
 	setup := flags.Bool("setup", false, "open the local setup UI")
 	flags.Var(&folders, "folder", "folder containing CBZs (repeat to share more folders)")
-	address := flags.String("listen", "127.0.0.1:8787", "private or loopback IP and port to listen on")
+	address := flags.String("listen", "127.0.0.1:8787", "private or loopback IP and port to listen on (when LAN serving is enabled)")
+	enableLANFlag := flags.Bool("lan", !serverSyncDefault, "also serve the library directly on a local LAN IP")
 	state := flags.String("state", "lan-data", "directory for the local catalog and progress")
-	server := flags.String("server", "", "HTTPS origin of the hosted Ohara instance")
+	server := flags.String("server", "", "base HTTPS URL of your Ohara server (host only, no path)")
 	hostname := flags.String("hostname", "", "optional LAN DNS name pointing to the listener")
 	cert := flags.String("cert", "", "optional TLS certificate for LAN access")
 	key := flags.String("key", "", "TLS key paired with --cert")
@@ -62,7 +73,7 @@ func runLAN(args []string) error {
 		return runLANSetup(false, false)
 	}
 	if len(folders) == 0 || flags.NArg() != 0 {
-		return errors.New("specify at least one --folder; see ohara lan --help")
+		return fmt.Errorf("specify at least one --folder; see %s --help", cmdName)
 	}
 	optionalEnv := *envFile == ""
 	if optionalEnv {
@@ -72,11 +83,30 @@ func runLAN(args []string) error {
 	if err != nil {
 		return err
 	}
+	token := credentials["OHARA_DEVICE_TOKEN"]
+	if token == "" {
+		token = credentials["OHARA_LAN_TOKEN"]
+	}
+	enableLAN := *enableLANFlag
+	// If running `ohara lan --server ...` with OHARA_DEVICE_TOKEN and no LAN password,
+	// default to pure server-sync mode unless --listen or --lan was explicitly requested.
+	if !serverSyncDefault && *server != "" && credentials["OHARA_DEVICE_TOKEN"] != "" && credentials["OHARA_LAN_PASSWORD"] == "" {
+		explicitLAN := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "listen" || f.Name == "lan" {
+				explicitLAN = true
+			}
+		})
+		if !explicitLAN {
+			enableLAN = false
+		}
+	}
 	ctx, cancel := interruptContext()
 	defer cancel()
 	return serveLAN(ctx, lanOptions{
 		folders: folders, address: *address, state: *state, server: *server, hostname: *hostname,
-		cert: *cert, key: *key, password: credentials["OHARA_LAN_PASSWORD"], token: credentials["OHARA_LAN_TOKEN"],
+		cert: *cert, key: *key, password: credentials["OHARA_LAN_PASSWORD"], token: token,
+		enableLAN: enableLAN,
 	}, nil)
 }
 
@@ -84,25 +114,33 @@ type lanOptions struct {
 	folders                          []string
 	address, state, server, hostname string
 	cert, key, password, token       string
+	enableLAN                        bool
+	onSyncStatus                     func(connected bool, chapters int, errMsg string)
+	onScanProgress                   func(lanlibrary.ScanProgress)
+	onLibrary                        func(*lanlibrary.Library)
 }
 
 func serveLAN(parent context.Context, options lanOptions, ready func(string)) error {
-	host, port, err := net.SplitHostPort(options.address)
-	if err != nil || !isLANIP(net.ParseIP(host)) {
-		return errors.New("--listen must specify a private or loopback IP and port")
+	if !options.enableLAN && options.server == "" {
+		return errors.New("specify --server with OHARA_DEVICE_TOKEN to sync with your Ohara server, or enable --lan for local LAN access")
 	}
-	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return errors.New("--listen must specify a numeric port")
-	}
-	if (options.cert == "") != (options.key == "") {
-		return errors.New("--cert and --key must be supplied together")
-	}
-	if strings.ContainsAny(options.hostname, ":/?#@\\ \t\r\n") {
-		return errors.New("--hostname must be a DNS name without a port")
-	}
-
-	if len(options.password) < 12 || len(options.password) > 72 {
-		return errors.New("set OHARA_LAN_PASSWORD in .env or the environment to a separate LAN password (12–72 bytes)")
+	if options.enableLAN {
+		host, port, err := net.SplitHostPort(options.address)
+		if err != nil || !isLANIP(net.ParseIP(host)) {
+			return errors.New("--listen must specify a private or loopback IP and port")
+		}
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return errors.New("--listen must specify a numeric port")
+		}
+		if (options.cert == "") != (options.key == "") {
+			return errors.New("--cert and --key must be supplied together")
+		}
+		if strings.ContainsAny(options.hostname, ":/?#@\\ \t\r\n") {
+			return errors.New("--hostname must be a DNS name without a port")
+		}
+		if len(options.password) < 12 || len(options.password) > 72 {
+			return errors.New("set OHARA_LAN_PASSWORD in .env or the environment to a separate LAN password (12–72 bytes)")
+		}
 	}
 	remote, err := newSyncClient(options.server, options.token)
 	if err != nil {
@@ -116,26 +154,27 @@ func serveLAN(parent context.Context, options lanOptions, ready func(string)) er
 		return err
 	}
 	defer database.Close()
-	localUser, err := setupReader(database, options.password)
-	if err != nil {
-		return err
+	var localUser *db.User
+	if options.enableLAN {
+		localUser, err = setupReader(database, options.password)
+		if err != nil {
+			return err
+		}
 	}
 	library, err := lanlibrary.New(database, log, options.folders)
 	if err != nil {
 		return err
 	}
 	defer library.Close()
+	if options.onScanProgress != nil {
+		library.SetOnScanProgress(options.onScanProgress)
+	}
 	if err := library.Scan(ctx); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", options.address)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-	if remote != nil {
-		remote.OpenLANArchive = library.Open
-		defer remote.HTTP.CloseIdleConnections()
+	if options.onLibrary != nil {
+		options.onLibrary(library)
+		defer options.onLibrary(nil)
 	}
 
 	var workers sync.WaitGroup
@@ -144,21 +183,50 @@ func serveLAN(parent context.Context, options lanOptions, ready func(string)) er
 		defer workers.Done()
 		runLANWorker(ctx, log, "rescan", 30*time.Second, library.Scan, false)
 	}()
+
 	if remote != nil {
+		tunnel := devicesync.NewClient(remote.Server, remote.Token, library, log)
+		tunnel.OnStatus = options.onSyncStatus
+		library.SetOnChange(tunnel.NotifyCatalogChanged)
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			runLANWorker(ctx, log, "sync", 15*time.Second, func(ctx context.Context) error {
-				return remote.Sync(ctx, database, localUser.ID)
-			}, true)
+			tunnel.Run(ctx)
 		}()
+
+		if options.enableLAN && localUser != nil {
+			remote.OpenLANArchive = library.Open
+			defer remote.HTTP.CloseIdleConnections()
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				runLANWorker(ctx, log, "sync", 15*time.Second, func(ctx context.Context) error {
+					return remote.Sync(ctx, database, localUser.ID)
+				}, true)
+			}()
+		}
 	}
 	defer func() {
 		cancel()
 		workers.Wait()
 	}()
 
-	host, port, _ = net.SplitHostPort(listener.Addr().String())
+	if !options.enableLAN {
+		log.Info("[device-sync] serving %d chapters via %s", len(library.Catalog()), remote.Server)
+		if ready != nil {
+			ready("")
+		}
+		<-ctx.Done()
+		return nil
+	}
+
+	listener, err := net.Listen("tcp", options.address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+
+	host, port, _ := net.SplitHostPort(listener.Addr().String())
 	listenerHost := net.JoinHostPort(host, port)
 	scheme := "http"
 	if options.cert != "" {
@@ -211,10 +279,10 @@ func newSyncClient(server, token string) (*lansync.Client, error) {
 	origin, err := url.Parse(server)
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
 		(origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" || origin.Fragment != "" || origin.ForceQuery {
-		return nil, errors.New("--server must be the HTTPS origin of your hosted Ohara")
+		return nil, errors.New("--server must be the base HTTPS URL of your Ohara server (host only, no path)")
 	}
 	if decoded, err := hex.DecodeString(token); err != nil || len(decoded) != 32 || token != strings.ToLower(token) {
-		return nil, errors.New("set OHARA_LAN_TOKEN to the sync token from hosted Ohara Settings")
+		return nil, errors.New("set OHARA_DEVICE_TOKEN (or legacy OHARA_LAN_TOKEN) to a valid sync token from Ohara Settings")
 	}
 	return &lansync.Client{
 		Server: "https://" + strings.ToLower(origin.Host),

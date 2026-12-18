@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,10 +17,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"ohara/src/internal/lanlibrary"
 	webui "ohara/src/ui"
 )
 
@@ -28,10 +32,13 @@ const websiteLANAddress = "127.0.0.1:8786"
 var lanSetupServer string
 
 type savedLANSetup struct {
-	Folder   string
-	Server   string
-	Token    string `json:",omitempty"`
-	Password string `json:",omitempty"`
+	Folder      string
+	Server      string
+	Token       string `json:",omitempty"`
+	DeviceToken bool   `json:",omitempty"`
+	Password    string `json:",omitempty"`
+	DeviceName  string `json:",omitempty"`
+	EnableLAN   *bool  `json:",omitempty"`
 }
 
 type lanSetupUI struct {
@@ -40,12 +47,18 @@ type lanSetupUI struct {
 	credentials   map[string]string
 	listenAddress func() (string, error)
 
-	mu     sync.Mutex
-	config savedLANSetup
-	url    string
-	err    string
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu        sync.Mutex
+	config    savedLANSetup
+	library   *lanlibrary.Library
+	running   bool
+	connected bool
+	chapters  int
+	syncErr   string
+	scan      *lanlibrary.ScanProgress
+	url       string
+	err       string
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func runLANSetup(desktop, website bool) error {
@@ -88,7 +101,16 @@ func runLANSetup(desktop, website bool) error {
 	}
 	listener, err := net.Listen("tcp4", listenAddress)
 	if err != nil && website && websiteCompanionRunning(origin) {
-		return nil
+		if !replaceOlderCompanion(sessionFile) {
+			return nil
+		}
+		for range 30 {
+			time.Sleep(100 * time.Millisecond)
+			listener, err = net.Listen("tcp4", listenAddress)
+			if err == nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return err
@@ -112,7 +134,7 @@ func runLANSetup(desktop, website bool) error {
 	prefix := "/setup/" + randomHex(24) + "/"
 	setupURL := "http://" + host + prefix
 	server := &http.Server{
-		Handler:           ui.routes(host, prefix, origin),
+		Handler:           ui.routes(host, prefix, origin, cancel),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
@@ -194,6 +216,51 @@ func existingLANSetup(sessionFile string) string {
 	return address.String()
 }
 
+func currentExecutableFingerprint() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func replaceOlderCompanion(sessionFile string) bool {
+	existing := existingLANSetup(sessionFile)
+	if existing == "" {
+		return false
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	res, err := client.Get(existing + "status")
+	if err != nil {
+		return false
+	}
+	var status struct {
+		BuildID string `json:"buildId"`
+	}
+	_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&status)
+	res.Body.Close()
+
+	myBuild := currentExecutableFingerprint()
+	if myBuild != "" && status.BuildID == myBuild {
+		return false
+	}
+	quitRes, err := client.Post(existing+"quit", "", nil)
+	if err != nil {
+		return false
+	}
+	quitRes.Body.Close()
+	return quitRes.StatusCode == http.StatusNoContent || quitRes.StatusCode == http.StatusOK
+}
+
 func websiteCompanionRunning(origin string) bool {
 	req, err := http.NewRequest(http.MethodGet, "http://"+websiteLANAddress+"/bridge/status", nil)
 	if err != nil {
@@ -218,7 +285,7 @@ func (ui *lanSetupUI) load() error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if ui.credentials["OHARA_LAN_TOKEN"] != "" {
+	if ui.credentials["OHARA_DEVICE_TOKEN"] != "" || ui.credentials["OHARA_LAN_TOKEN"] != "" {
 		ui.config.Server = lanSetupServer
 	}
 	return nil
@@ -252,35 +319,75 @@ func (ui *lanSetupUI) token(config savedLANSetup) string {
 	if config.Token != "" {
 		return config.Token
 	}
+	if dev := ui.credentials["OHARA_DEVICE_TOKEN"]; dev != "" {
+		return dev
+	}
 	return ui.credentials["OHARA_LAN_TOKEN"]
+}
+
+func (ui *lanSetupUI) lanEnabled(config savedLANSetup) bool {
+	if config.EnableLAN != nil {
+		return *config.EnableLAN
+	}
+	return config.Server == ""
 }
 
 // start is called with mu held. The listener reports its URL after the initial scan.
 func (ui *lanSetupUI) start() {
-	if ui.password() == "" {
-		config := ui.config
-		config.Password = randomHex(8)
-		if err := ui.save(config); err != nil {
+	enableLAN := ui.lanEnabled(ui.config)
+	address := ""
+	if enableLAN {
+		if ui.password() == "" {
+			config := ui.config
+			config.Password = randomHex(8)
+			if err := ui.save(config); err != nil {
+				ui.err = err.Error()
+				return
+			}
+			ui.config = config
+		}
+		if password := ui.password(); len(password) < 12 || len(password) > 72 {
+			ui.err = setupPasswordError.Error()
+			return
+		}
+		var err error
+		address, err = ui.listenAddress()
+		if err != nil {
 			ui.err = err.Error()
 			return
 		}
-		ui.config = config
-	}
-	if password := ui.password(); len(password) < 12 || len(password) > 72 {
-		ui.err = setupPasswordError.Error()
-		return
-	}
-	address, err := ui.listenAddress()
-	if err != nil {
-		ui.err = err.Error()
-		return
 	}
 	ctx, cancel := context.WithCancel(ui.ctx)
 	done := make(chan struct{})
-	ui.err, ui.cancel, ui.done = "", cancel, done
+	ui.err, ui.syncErr, ui.running, ui.connected, ui.cancel, ui.done = "", "", false, false, cancel, done
+	ui.scan = &lanlibrary.ScanProgress{Phase: "discovering"}
 	options := lanOptions{
 		folders: []string{ui.config.Folder}, address: address, state: ui.state,
-		password: ui.password(), server: ui.config.Server,
+		password: ui.password(), server: ui.config.Server, enableLAN: enableLAN,
+		onSyncStatus: func(connected bool, chapters int, errMsg string) {
+			ui.mu.Lock()
+			defer ui.mu.Unlock()
+			if ctx.Err() == nil {
+				ui.connected = connected
+				ui.chapters = chapters
+				ui.syncErr = errMsg
+			}
+		},
+		onScanProgress: func(progress lanlibrary.ScanProgress) {
+			ui.mu.Lock()
+			defer ui.mu.Unlock()
+			if ctx.Err() == nil && !ui.running {
+				p := progress
+				ui.scan = &p
+			}
+		},
+		onLibrary: func(lib *lanlibrary.Library) {
+			ui.mu.Lock()
+			defer ui.mu.Unlock()
+			if ctx.Err() == nil || lib == nil {
+				ui.library = lib
+			}
+		},
 	}
 	if options.server != "" {
 		options.token = ui.token(ui.config)
@@ -292,12 +399,14 @@ func (ui *lanSetupUI) start() {
 			ui.mu.Lock()
 			defer ui.mu.Unlock()
 			if ctx.Err() == nil {
+				ui.running = true
+				ui.scan = nil
 				ui.url = readerURL
 			}
 		})
 		ui.mu.Lock()
 		defer ui.mu.Unlock()
-		ui.url, ui.cancel = "", nil
+		ui.running, ui.connected, ui.scan, ui.url, ui.cancel = false, false, nil, "", nil
 		if err != nil && ctx.Err() == nil {
 			ui.err = err.Error()
 		}
@@ -314,9 +423,9 @@ func (ui *lanSetupUI) stopAndWait() {
 	}
 }
 
-func (ui *lanSetupUI) routes(host, prefix, origin string) http.Handler {
+func (ui *lanSetupUI) routes(host, prefix, origin string, shutdown context.CancelFunc) http.Handler {
 	mux := http.NewServeMux()
-	ui.setupAPI(mux, prefix, "")
+	ui.setupAPI(mux, prefix, "", shutdown)
 	if app, err := webui.SPAHandler(); err == nil {
 		mux.Handle("GET "+prefix+"{$}", app)
 		mux.Handle("GET /assets/", app)
@@ -324,7 +433,7 @@ func (ui *lanSetupUI) routes(host, prefix, origin string) http.Handler {
 	}
 	bridge := http.NewServeMux()
 	if origin != "" {
-		ui.setupAPI(bridge, "/bridge/", origin)
+		ui.setupAPI(bridge, "/bridge/", origin, nil)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host {
@@ -358,6 +467,7 @@ func serveLANBridge(w http.ResponseWriter, r *http.Request, origin string, bridg
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
 		w.Header().Set("Access-Control-Allow-Headers", "X-Ohara-LAN")
 		w.Header().Set("Access-Control-Allow-Private-Network", "true")
+		w.Header().Set("Access-Control-Max-Age", "86400")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -368,7 +478,8 @@ func serveLANBridge(w http.ResponseWriter, r *http.Request, origin string, bridg
 	bridge.ServeHTTP(w, r)
 }
 
-func (ui *lanSetupUI) setupAPI(mux *http.ServeMux, prefix, origin string) {
+func (ui *lanSetupUI) setupAPI(mux *http.ServeMux, prefix, origin string, shutdown context.CancelFunc) {
+	buildID := currentExecutableFingerprint()
 	mux.HandleFunc("GET "+prefix+"details", ui.view)
 	mux.HandleFunc("POST "+prefix+"start", func(w http.ResponseWriter, r *http.Request) {
 		ui.submit(w, r, origin)
@@ -377,37 +488,167 @@ func (ui *lanSetupUI) setupAPI(mux *http.ServeMux, prefix, origin string) {
 		ui.stopAndWait()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	if shutdown != nil {
+		mux.HandleFunc("POST "+prefix+"quit", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+			go shutdown()
+		})
+	}
 	mux.HandleFunc("GET "+prefix+"status", func(w http.ResponseWriter, _ *http.Request) {
 		ui.mu.Lock()
 		defer ui.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
 			OharaSetup bool   `json:"oharaSetup"`
+			BuildID    string `json:"buildId,omitempty"`
 			Starting   bool   `json:"starting"`
+			Running    bool   `json:"running"`
+			Connected  bool   `json:"connected"`
+			Chapters   int    `json:"chapters"`
 			URL        string `json:"url"`
-		}{true, ui.cancel != nil && ui.url == "", ui.url})
+		}{true, buildID, ui.cancel != nil && !ui.running, ui.running, ui.connected, ui.chapters, ui.url})
 	})
 	mux.HandleFunc("POST "+prefix+"choose", chooseLANFolder)
+	mux.HandleFunc("POST "+prefix+"autostart", ui.handleAutoStart)
+	mux.HandleFunc("GET "+prefix+"catalog", ui.handleLocalCatalog)
+	mux.HandleFunc("GET "+prefix+"page/{fingerprint}/{page}", ui.handleLocalPage)
+}
+
+func (ui *lanSetupUI) handleLocalCatalog(w http.ResponseWriter, _ *http.Request) {
+	ui.mu.Lock()
+	lib := ui.library
+	deviceName := ui.config.DeviceName
+	ui.mu.Unlock()
+
+	fingerprints := []string{}
+	if lib != nil {
+		entries := lib.Catalog()
+		fingerprints = make([]string, 0, len(entries))
+		for _, entry := range entries {
+			fingerprints = append(fingerprints, entry.Fingerprint)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		DeviceName   string   `json:"deviceName"`
+		Fingerprints []string `json:"fingerprints"`
+	}{
+		DeviceName:   deviceName,
+		Fingerprints: fingerprints,
+	})
+}
+
+func (ui *lanSetupUI) handleLocalPage(w http.ResponseWriter, r *http.Request) {
+	ui.mu.Lock()
+	lib := ui.library
+	ui.mu.Unlock()
+	if lib == nil {
+		http.NotFound(w, r)
+		return
+	}
+	fingerprint := r.PathValue("fingerprint")
+	if len(fingerprint) != 64 || fingerprint != strings.ToLower(fingerprint) {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	pageIndex, err := strconv.Atoi(r.PathValue("page"))
+	if err != nil || pageIndex < 0 {
+		http.Error(w, "Invalid page number", http.StatusBadRequest)
+		return
+	}
+	archive, err := lib.OpenByFingerprint(fingerprint)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer archive.Close()
+	if pageIndex >= len(archive.Pages) {
+		http.NotFound(w, r)
+		return
+	}
+	rc, err := archive.OpenPage(pageIndex)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer rc.Close()
+
+	reader := bufio.NewReader(rc)
+	prefix, err := reader.Peek(512)
+	if err != nil && err != io.EOF {
+		http.Error(w, "Failed to read page", http.StatusInternalServerError)
+		return
+	}
+	contentType := http.DetectContentType(prefix)
+	if contentType != "image/png" && contentType != "image/jpeg" && contentType != "image/webp" {
+		http.Error(w, "Unsupported page image", http.StatusUnsupportedMediaType)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600, no-transform")
+	w.Header().Set("Content-Length", strconv.FormatUint(archive.Pages[pageIndex].Size, 10))
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(w, reader)
+}
+
+func (ui *lanSetupUI) handleAutoStart(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Could not read auto-start request", http.StatusBadRequest)
+		return
+	}
+	raw := strings.TrimSpace(r.PostFormValue("enabled"))
+	enabled := raw == "1" || strings.EqualFold(raw, "true")
+	if err := setAutoStart(enabled); err != nil {
+		http.Error(w, fmt.Sprintf("Could not update Windows startup setting: %v", err), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (ui *lanSetupUI) view(w http.ResponseWriter, _ *http.Request) {
+	hostname, _ := os.Hostname()
 	ui.mu.Lock()
 	password := ""
 	if ui.url != "" {
 		password = ui.password()
 	}
+	var scan *lanlibrary.ScanProgress
+	if ui.scan != nil {
+		copied := *ui.scan
+		scan = &copied
+	}
 	view := struct {
-		Folder     string `json:"folder"`
-		Server     string `json:"server"`
-		URL        string `json:"url"`
-		Password   string `json:"password"`
-		Error      string `json:"error"`
-		TokenSaved bool   `json:"tokenSaved"`
-		Starting   bool   `json:"starting"`
-		Windows    bool   `json:"windows"`
+		Folder            string                   `json:"folder"`
+		Server            string                   `json:"server"`
+		DeviceName        string                   `json:"deviceName"`
+		DefaultDeviceName string                   `json:"defaultDeviceName"`
+		EnableLAN         bool                     `json:"enableLAN"`
+		AutoStart         bool                     `json:"autoStart"`
+		Running           bool                     `json:"running"`
+		Connected         bool                     `json:"connected"`
+		Chapters          int                      `json:"chapters"`
+		SyncError         string                   `json:"syncError"`
+		Scan              *lanlibrary.ScanProgress `json:"scan,omitempty"`
+		URL               string                   `json:"url"`
+		Password          string                   `json:"password"`
+		Error             string                   `json:"error"`
+		TokenSaved        bool                     `json:"tokenSaved"`
+		DeviceTokenSaved  bool                     `json:"deviceTokenSaved"`
+		Starting          bool                     `json:"starting"`
+		Windows           bool                     `json:"windows"`
 	}{
-		ui.config.Folder, ui.config.Server, ui.url, password, ui.err,
-		ui.token(ui.config) != "", ui.cancel != nil && ui.url == "", runtime.GOOS == "windows",
+		ui.config.Folder, ui.config.Server, ui.config.DeviceName, hostname,
+		ui.lanEnabled(ui.config), isAutoStartEnabled(), ui.running, ui.connected, ui.chapters, ui.syncErr,
+		scan, ui.url, password, ui.err,
+		ui.token(ui.config) != "", ui.config.DeviceToken || ui.credentials["OHARA_DEVICE_TOKEN"] != "",
+		ui.cancel != nil && !ui.running, runtime.GOOS == "windows",
 	}
 	ui.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -452,21 +693,43 @@ func (ui *lanSetupUI) configure(r *http.Request) error {
 	root.Close()
 	config.Folder = filepath.Clean(folder)
 	config.Server = strings.TrimSpace(r.PostFormValue("server"))
+	if name := strings.TrimSpace(r.PostFormValue("deviceName")); name != "" {
+		config.DeviceName = name
+	}
+	if rawEnableLAN := strings.TrimSpace(r.PostFormValue("enableLAN")); rawEnableLAN != "" {
+		enabled := rawEnableLAN == "1" || strings.EqualFold(rawEnableLAN, "true")
+		config.EnableLAN = &enabled
+	} else {
+		enabled := config.Server == ""
+		config.EnableLAN = &enabled
+	}
 	if token := strings.TrimSpace(r.PostFormValue("token")); token != "" {
 		config.Token = token
+		config.DeviceToken = true
+	}
+	if !ui.lanEnabled(config) && config.Server == "" {
+		return errors.New("Enter your Ohara server address or enable local LAN access.")
 	}
 	if config.Server != "" {
 		if _, err := newSyncClient(config.Server, ui.token(config)); err != nil {
-			return errors.New("To sync your place, enter your Ohara site’s HTTPS address and the sync token from its Settings. You can also share without syncing.")
+			return errors.New("Enter your Ohara server’s base HTTPS URL and a device token from its Settings.")
 		}
 	}
-	if password := ui.password(); password == "" {
-		config.Password = randomHex(8)
-	} else if len(password) < 12 || len(password) > 72 {
-		return setupPasswordError
+	if ui.lanEnabled(config) {
+		if password := ui.password(); password == "" {
+			config.Password = randomHex(8)
+		} else if len(password) < 12 || len(password) > 72 {
+			return setupPasswordError
+		}
 	}
 	if err := ui.save(config); err != nil {
 		return err
+	}
+	if rawAutoStart := strings.TrimSpace(r.PostFormValue("autoStart")); rawAutoStart != "" && runtime.GOOS == "windows" {
+		enabled := rawAutoStart == "1" || strings.EqualFold(rawAutoStart, "true")
+		if err := setAutoStart(enabled); err != nil {
+			return fmt.Errorf("could not update Windows startup setting: %w", err)
+		}
 	}
 	ui.config = config
 	return nil

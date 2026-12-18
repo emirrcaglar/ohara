@@ -10,7 +10,7 @@ import (
 
 // Process environment variables take precedence over credentials saved in a file.
 func loadLANCredentials(filename string, optional bool) (map[string]string, error) {
-	values := map[string]string{"OHARA_LAN_PASSWORD": "", "OHARA_LAN_TOKEN": ""}
+	values := map[string]string{"OHARA_LAN_PASSWORD": "", "OHARA_LAN_TOKEN": "", "OHARA_DEVICE_TOKEN": ""}
 	file, err := os.Open(filename)
 	if err == nil {
 		defer file.Close()
