@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { Loader2 } from 'lucide-vue-next'
 import { ApiError } from '../api/client'
 import { fetchLANChapter } from '../api/lan'
 
@@ -31,13 +32,23 @@ watch(
 </script>
 
 <template>
-  <section class="space-y-4 p-6 md:p-12">
-    <template v-if="error">
-      <p role="alert">{{ error }}</p>
-      <RouterLink to="/library" class="inline-block text-primary underline">
-        Browse the PC library
-      </RouterLink>
-    </template>
-    <p v-else role="status" class="text-sm text-on-surface-variant">Opening your chapter…</p>
+  <section class="flex flex-1 items-center justify-center px-4 py-12">
+    <div class="press-frame w-full max-w-md p-6 text-center">
+      <template v-if="error">
+        <p class="section-stamp mb-2 text-danger">LAN Resume // Error</p>
+        <p role="alert" class="text-sm text-fg">{{ error }}</p>
+        <RouterLink to="/library" class="btn-secondary mt-5">
+          Browse PC library
+        </RouterLink>
+      </template>
+      <div
+        v-else
+        role="status"
+        class="flex items-center justify-center gap-2.5 font-mono text-xs uppercase tracking-wider text-fg-muted"
+      >
+        <Loader2 class="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+        <span>Opening chapter…</span>
+      </div>
+    </div>
   </section>
 </template>

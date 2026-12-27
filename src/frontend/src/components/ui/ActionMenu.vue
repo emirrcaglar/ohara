@@ -6,6 +6,7 @@ const activeMenuId = ref<symbol | null>(null)
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { FolderInput, MoreHorizontal, Pencil, Trash2, Circle } from 'lucide-vue-next'
 
 export interface ActionMenuItem {
   id: string
@@ -39,6 +40,22 @@ const isOpen = computed(() => activeMenuId.value === menuId)
 watch(isOpen, (open) => {
   emit('openChange', open)
 })
+
+function resolveIcon(name: string) {
+  switch (name) {
+    case 'edit':
+    case 'pencil':
+      return Pencil
+    case 'drive_file_move':
+    case 'move':
+      return FolderInput
+    case 'delete':
+    case 'trash':
+      return Trash2
+    default:
+      return Circle
+  }
+}
 
 function close(restoreFocus = false) {
   if (activeMenuId.value !== menuId) return
@@ -105,7 +122,7 @@ function handleMenuKeydown(event: KeyboardEvent) {
 function handleSelect(id: string) {
   const rect = triggerRef.value?.getBoundingClientRect()
   const anchor: ActionMenuAnchor = rect
-    ? { top: rect.bottom + 4, right: window.innerWidth - rect.right }
+    ? { top: rect.bottom + 6, right: window.innerWidth - rect.right }
     : { top: 16, right: 16 }
   close(false)
   emit('select', id, anchor)
@@ -145,11 +162,11 @@ onBeforeUnmount(() => {
     <button
       ref="triggerRef"
       type="button"
-      class="group/dots flex h-8 w-8 items-center justify-center border backdrop-blur-md transition-[background-color,border-color,color,transform] duration-150 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      class="focus-ring flex h-8 w-8 items-center justify-center rounded-[2px] border transition-colors"
       :class="
         isOpen
-          ? 'border-primary-container bg-surface-container-lowest text-primary-container'
-          : 'border-outline-variant/45 bg-surface-container-lowest/80 text-on-surface hover:border-primary/70 hover:bg-surface-container-lowest hover:text-primary'
+          ? 'border-accent bg-accent text-accent-fg'
+          : 'border-line-strong bg-surface/95 text-fg hover:border-accent hover:text-accent'
       "
       :aria-label="label"
       aria-haspopup="menu"
@@ -157,24 +174,7 @@ onBeforeUnmount(() => {
       @click.stop="toggle"
       @keydown="handleTriggerKeydown"
     >
-      <span
-        class="flex flex-col items-center justify-center transition-transform duration-150 ease-out"
-        :class="isOpen ? 'rotate-90 gap-[3px]' : 'gap-[3px] group-hover/dots:gap-[3.5px]'"
-        aria-hidden="true"
-      >
-        <span
-          class="block h-[3px] w-[3px] transition-colors duration-150"
-          :class="isOpen ? 'bg-primary-container' : 'bg-current'"
-        ></span>
-        <span
-          class="block h-[3px] w-[3px] transition-colors duration-150"
-          :class="isOpen ? 'bg-primary-container' : 'bg-current'"
-        ></span>
-        <span
-          class="block h-[3px] w-[3px] transition-colors duration-150"
-          :class="isOpen ? 'bg-primary-container' : 'bg-current'"
-        ></span>
-      </span>
+      <MoreHorizontal class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
     </button>
 
     <Transition name="menu-pop">
@@ -183,30 +183,33 @@ onBeforeUnmount(() => {
         ref="menuRef"
         role="menu"
         :aria-label="label"
-        class="absolute right-0 top-[calc(100%+4px)] z-30 min-w-40 border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-1 shadow-[0_14px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
+        class="press-frame absolute right-0 top-[calc(100%+6px)] z-30 min-w-40 p-1"
         @click.stop
         @keydown="handleMenuKeydown"
       >
         <template v-for="(item, index) in props.items" :key="item.id">
           <div
             v-if="item.danger && index > 0"
-            class="my-1 border-t border-outline-variant/25"
+            class="my-1 border-t border-line"
             role="separator"
-          ></div>
+          />
           <button
             type="button"
             role="menuitem"
-            class="flex min-h-9 w-full items-center gap-2.5 border-l-2 border-transparent px-2.5 py-2 text-left text-[11px] font-bold uppercase tracking-[0.14em] transition-[background-color,border-color,color] duration-120 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+            class="focus-ring flex min-h-8 w-full items-center gap-2 rounded-[2px] px-2.5 py-1.5 text-left font-mono text-xs font-semibold uppercase tracking-wider transition-colors"
             :class="
               item.danger
-                ? 'text-error hover:border-l-error hover:bg-error-container/75 hover:text-on-error-container focus-visible:border-l-error focus-visible:bg-error-container/75 focus-visible:text-on-error-container'
-                : 'text-on-surface hover:border-l-primary-container hover:bg-surface-container-high hover:text-primary focus-visible:border-l-primary-container focus-visible:bg-surface-container-high focus-visible:text-primary'
+                ? 'text-danger hover:bg-danger-soft focus-visible:bg-danger-soft'
+                : 'text-fg hover:bg-elevated hover:text-accent focus-visible:bg-elevated'
             "
             @click="handleSelect(item.id)"
           >
-            <span class="material-symbols-outlined text-[16px] leading-none" aria-hidden="true">{{
-              item.icon
-            }}</span>
+            <component
+              :is="resolveIcon(item.icon)"
+              class="h-3.5 w-3.5 shrink-0"
+              :stroke-width="2"
+              aria-hidden="true"
+            />
             <span>{{ item.label }}</span>
           </button>
         </template>

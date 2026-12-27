@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ArrowRight, ChevronRight, Folder as FolderIcon, X } from 'lucide-vue-next'
 import type { Folder } from '../../types/api'
 
 interface MoveDestinationOption {
@@ -29,123 +30,102 @@ const emit = defineEmits<{
 <template>
   <section class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <button
-      class="absolute inset-0 bg-surface-container-lowest/70 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/70 backdrop-blur-[2px]"
       type="button"
       aria-label="Close folder move dialog"
       @click="emit('close')"
-    ></button>
+    />
 
     <div
-      class="relative w-full max-w-2xl border border-outline-variant/55 border-t-2 border-t-primary-container bg-surface-container-lowest/95 p-3 shadow-[0_20px_48px_rgba(0,0,0,0.55)] backdrop-blur-md"
+      class="press-frame relative flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="move-folder-title"
     >
-      <div class="bg-surface-container-low p-5 md:p-6">
-        <div class="flex items-start justify-between gap-6">
-          <div>
-            <p class="text-[9px] font-black uppercase tracking-widest text-secondary">Folders</p>
-            <h3
-              id="move-folder-title"
-              class="mt-1 text-2xl font-black uppercase italic tracking-tighter text-on-surface"
-            >
-              Move_Target
-            </h3>
-          </div>
-          <button
-            class="btn-icon h-9 w-9"
-            type="button"
-            aria-label="Close folder move dialog"
-            @click="emit('close')"
-          >
-            <span class="material-symbols-outlined text-lg" aria-hidden="true">close</span>
-          </button>
+      <div class="flex items-start justify-between gap-4 border-b-2 border-line-strong px-5 py-4">
+        <div class="min-w-0">
+          <p class="section-stamp">Relocate</p>
+          <h3 id="move-folder-title" class="font-display text-lg font-bold uppercase text-fg">
+            Move item
+          </h3>
+          <p class="mt-0.5 truncate font-mono text-xs text-accent">{{ movingSubjectName }}</p>
         </div>
-
-        <div class="mt-5 border border-outline-variant/25 bg-surface-container-lowest p-4">
-          <p class="text-[9px] font-black uppercase tracking-widest text-secondary">Object</p>
-          <p
-            class="mt-1 truncate text-lg font-black uppercase tracking-tight text-primary-container"
-          >
-            {{ movingSubjectName }}
-          </p>
-        </div>
+        <button
+          class="btn-icon h-8 w-8 shrink-0"
+          type="button"
+          aria-label="Close folder move dialog"
+          @click="emit('close')"
+        >
+          <X class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+        </button>
       </div>
 
       <p
         v-if="error"
         role="alert"
-        class="mt-3 bg-error-container p-4 text-sm text-on-error-container"
+        class="mx-5 mt-4 rounded-[2px] border border-danger bg-danger-soft px-3 py-2 font-mono text-xs text-danger"
       >
         {{ error }}
       </p>
 
-      <div class="mt-3 max-h-[60vh] overflow-y-auto bg-surface-container-low p-3">
+      <div class="flex-1 overflow-y-auto p-3">
         <p
           v-if="moveDestinationOptions.length === 0"
-          class="bg-surface-container-lowest p-5 text-xs font-bold uppercase tracking-widest text-on-surface-variant"
+          class="rounded-[2px] bg-elevated px-4 py-6 text-center font-mono text-xs uppercase text-fg-muted"
         >
-          No folder destinations available
+          No folder destinations available.
         </p>
 
-        <div v-else class="space-y-2">
+        <div v-else class="space-y-1.5">
           <div
             v-for="option in moveDestinationOptions"
             :key="option.id ?? 'root'"
-            class="grid gap-2 bg-surface-container-lowest p-2 md:grid-cols-[1fr_auto]"
+            class="flex items-center gap-2"
           >
             <button
-              class="group sharp-focus flex items-center justify-between gap-4 border border-outline-variant/30 border-l-2 border-l-transparent bg-surface-container-high p-4 text-left transition-[background-color,border-color] duration-150 hover:border-outline-variant/65 hover:border-l-primary-container hover:bg-surface-container-highest disabled:opacity-40"
+              class="focus-ring group flex min-w-0 flex-1 items-center justify-between gap-3 rounded-[2px] border border-line bg-elevated px-3.5 py-2.5 text-left transition-colors hover:border-accent disabled:opacity-45"
               type="button"
               :disabled="pending"
               @click="emit('selectDestination', option.id)"
             >
               <div class="min-w-0 flex-1">
-                <p class="text-[9px] font-black uppercase tracking-widest text-secondary">
-                  Destination
-                </p>
-                <p
-                  class="mt-1 truncate text-base font-black uppercase tracking-tight text-on-surface transition-colors group-hover:text-primary"
-                >
-                  {{ option.folder?.name ?? 'Library' }}
-                </p>
+                <div class="flex items-center gap-2">
+                  <FolderIcon class="h-4 w-4 shrink-0 text-accent" :stroke-width="2" aria-hidden="true" />
+                  <p class="truncate font-display text-sm font-bold uppercase text-fg group-hover:text-accent">
+                    {{ option.folder?.name ?? 'Library (root)' }}
+                  </p>
+                </div>
 
                 <div
-                  class="mt-3 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant"
+                  class="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] text-fg-subtle"
                   :title="option.folder ? folderName(option.folder) : 'Library'"
                 >
-                  <span class="bg-surface-container-low px-2 py-1 text-primary-container">
-                    Library
-                  </span>
+                  <span>LIBRARY</span>
                   <template v-if="isBreadcrumbCollapsed(option.folder)">
-                    <span class="material-symbols-outlined text-[13px] text-primary-container">
-                      chevron_right
-                    </span>
-                    <span class="bg-surface-container-low px-2 py-1">…</span>
+                    <ChevronRight class="h-3 w-3" aria-hidden="true" />
+                    <span>…</span>
                   </template>
                   <template v-for="part in visibleBreadcrumbParts(option.folder)" :key="part.id">
-                    <span class="material-symbols-outlined text-[13px] text-primary-container">
-                      chevron_right
-                    </span>
-                    <span class="bg-surface-container-low px-2 py-1">{{ part.name }}</span>
+                    <ChevronRight class="h-3 w-3" aria-hidden="true" />
+                    <span>{{ part.name }}</span>
                   </template>
                 </div>
               </div>
-              <span
-                class="material-symbols-outlined shrink-0 text-lg text-outline transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-primary-container"
+
+              <ArrowRight
+                class="h-4 w-4 shrink-0 text-fg-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-accent"
+                :stroke-width="2"
                 aria-hidden="true"
-              >
-                arrow_forward
-              </span>
+              />
             </button>
 
             <button
               v-if="breadcrumbParts(option.folder).length > 2"
-              class="btn-secondary px-3 py-3 text-[10px] font-black uppercase tracking-widest text-primary-container"
+              class="btn-ghost shrink-0 text-xs"
               type="button"
               @click="emit('toggleBreadcrumb', option.folder)"
             >
-              {{ expandedBreadcrumbs.has(breadcrumbKey(option.folder)) ? 'Collapse' : 'Expand' }}
+              {{ expandedBreadcrumbs.has(breadcrumbKey(option.folder)) ? 'Less' : 'Path' }}
             </button>
           </div>
         </div>

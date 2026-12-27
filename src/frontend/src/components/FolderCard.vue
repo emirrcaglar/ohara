@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Folder as FolderIcon } from 'lucide-vue-next'
 import type { Folder, MangaRow } from '../types/api'
 import { getMangaCoverUrl } from '../api/manga'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
@@ -10,7 +11,9 @@ const props = defineProps<{
   readOnly?: boolean
   offline?: boolean
   sourceLabel?: string
+  index?: number
 }>()
+
 const emit = defineEmits<{
   open: [folder: Folder]
   rename: [folder: Folder]
@@ -45,96 +48,93 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
 </script>
 
 <template>
-  <article class="group relative flex h-full flex-col pt-2" :class="menuOpen ? 'z-20' : ''">
+  <article class="group relative flex flex-col pt-1.5" :class="menuOpen ? 'z-20' : ''">
+    <!-- Hardware stacked tab strip -->
     <span
-      class="absolute inset-x-3 top-0 h-1 bg-surface-container-highest transition-colors duration-150 group-hover:bg-outline-variant/70"
+      class="pointer-events-none absolute inset-x-2 top-0 h-1.5 rounded-t-[2px] border border-b-0 border-line-strong bg-elevated transition-colors group-hover:bg-accent"
       aria-hidden="true"
-    ></span>
-    <span
-      class="absolute inset-x-1.5 top-1 h-1 bg-surface-container-high transition-colors duration-150 group-hover:bg-surface-container-highest"
-      aria-hidden="true"
-    ></span>
+    />
+
     <button
       type="button"
-      class="flex h-full w-full cursor-pointer flex-col border border-outline-variant/25 bg-surface-container-low text-left transition-[background-color,border-color] duration-150 hover:border-outline-variant/60 hover:bg-surface-container-high focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      class="press-card-interactive focus-ring flex h-full w-full flex-col p-2 text-left"
       :aria-label="`Open folder ${folder.name}`"
       @click="emit('open', folder)"
     >
-      <div
-        class="relative flex aspect-3/4 w-full items-center justify-center overflow-hidden bg-surface-container-lowest"
-      >
+      <div class="relative aspect-[2/3] w-full overflow-hidden rounded-[1px] border border-line bg-elevated">
         <img
           v-if="coverUrl && !coverFailed"
           :src="coverUrl"
           alt=""
-          class="absolute inset-0 h-full w-full object-cover grayscale transition-[filter,opacity,transform] duration-200"
-          :class="
-            offline
-              ? 'opacity-45'
-              : 'opacity-80 group-hover:scale-[1.02] group-hover:opacity-100 group-hover:grayscale-0'
-          "
+          class="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          :class="offline ? 'opacity-45 grayscale' : ''"
           loading="lazy"
           decoding="async"
           @error="coverFailed = true"
         />
         <div
           v-else
-          class="flex flex-col items-center gap-2 px-3 text-center text-on-surface-variant"
+          class="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-fg-subtle"
         >
-          <span class="material-symbols-outlined text-2xl opacity-45" aria-hidden="true"
-            >folder</span
-          >
-          <span class="text-[10px] uppercase tracking-wider opacity-80">{{
-            coverFailed
-              ? 'Cover unavailable'
-              : folder.objectCount === 0
-                ? 'Empty folder'
-                : 'No manga available'
-          }}</span>
+          <FolderIcon class="h-7 w-7" :stroke-width="1.75" aria-hidden="true" />
+          <span class="font-mono text-[10px] uppercase tracking-wider">
+            {{
+              coverFailed
+                ? 'NO COVER'
+                : folder.objectCount === 0
+                  ? 'EMPTY'
+                  : 'NO COVER'
+            }}
+          </span>
         </div>
+
+        <span
+          v-if="typeof index === 'number'"
+          class="pointer-events-none absolute left-1.5 top-1.5 rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
+        >
+          {{ String(index + 1).padStart(2, '0') }}
+        </span>
+
         <span
           v-if="offline"
-          class="absolute bottom-2 left-2 inline-flex items-center gap-1.5 border border-outline-variant/40 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface-variant backdrop-blur-sm"
+          class="absolute bottom-1.5 left-1.5 rounded-[1px] bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white/85"
         >
-          <span class="h-1.5 w-1.5 shrink-0 bg-outline" aria-hidden="true" />
-          Offline
+          OFFLINE
         </span>
         <span
           v-else-if="coverUrl && !coverFailed && hasReadingHistory"
-          class="absolute bottom-2 left-2 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
-          >Latest read</span
+          class="absolute bottom-1.5 left-1.5 rounded-[1px] bg-accent px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-accent-fg"
         >
+          RECENT
+        </span>
         <span
           v-else-if="sourceLabel"
-          class="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
+          class="absolute bottom-1.5 left-1.5 inline-flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded-[1px] bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white"
         >
-          <span class="h-1.5 w-1.5 shrink-0 bg-primary-container" aria-hidden="true" />
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full led-online" aria-hidden="true" />
           <span class="truncate">{{ sourceLabel }}</span>
         </span>
       </div>
-      <div class="flex w-full min-w-0 flex-1 flex-col p-3">
+
+      <div class="mt-2.5 flex min-w-0 flex-1 flex-col px-0.5">
         <h3
-          class="mb-3 line-clamp-2 break-words text-xs font-bold uppercase leading-tight tracking-tight text-on-surface transition-colors group-hover:text-primary md:text-sm"
+          class="line-clamp-2 font-display text-xs font-bold uppercase leading-snug tracking-tight text-fg transition-colors group-hover:text-accent"
           :title="folder.name"
         >
           {{ folder.name }}
         </h3>
-        <div
-          class="mt-auto flex items-center justify-between gap-2 border-t border-outline-variant/15 pt-2"
-        >
-          <span class="font-mono text-[10px] text-on-surface-variant"
-            >{{ folder.objectCount.toLocaleString() }}
-            {{ folder.objectCount === 1 ? 'item' : 'items' }}</span
-          >
-          <span
-            class="material-symbols-outlined text-base text-primary transition-transform duration-150 group-hover:translate-x-0.5"
-            aria-hidden="true"
-            >chevron_right</span
-          >
+        <div class="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] font-semibold uppercase text-fg-subtle tabular-nums">
+          <span>{{ folder.objectCount.toLocaleString() }} {{ folder.objectCount === 1 ? 'ITEM' : 'ITEMS' }}</span>
+          <span class="h-1.5 w-1.5 rounded-full" :class="offline ? 'bg-fg-subtle' : 'bg-accent'" aria-hidden="true" />
         </div>
       </div>
     </button>
-    <div v-if="!readOnly" class="absolute right-2 top-4">
+
+    <div
+      v-if="!readOnly"
+      class="absolute right-3.5 top-5 transition-opacity md:opacity-0 md:group-hover:opacity-100"
+      :class="menuOpen ? 'md:opacity-100' : ''"
+    >
       <ActionMenu
         :label="`Actions for ${folder.name}`"
         :items="menuItems"

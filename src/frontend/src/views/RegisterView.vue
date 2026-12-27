@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
+import { ArrowRight, Loader2 } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
@@ -27,152 +28,79 @@ async function handleSubmit() {
 
 <template>
   <div
-    class="bg-surface-container-lowest text-on-background min-h-dvh flex items-center justify-center p-6 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(1.5rem+env(safe-area-inset-bottom))] antialiased selection:bg-secondary-container selection:text-on-secondary-container"
+    class="dot-canvas flex min-h-dvh items-center justify-center px-4 py-10 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))]"
   >
-    <main class="w-full max-w-md z-10">
-      <div class="flex flex-col items-center mb-12">
-        <div
-          class="relative w-24 h-24 mb-6 bg-surface-container flex items-center justify-center [filter:drop-shadow(0_0_15px_rgba(255,140,0,0.3))]"
-        >
-          <span class="material-symbols-outlined text-5xl text-primary-container">terminal</span>
+    <main class="w-full max-w-sm">
+      <div class="mb-6 flex items-end justify-between border-b-2 border-line-strong pb-3">
+        <div>
+          <p class="section-stamp mb-1">NEW ACCOUNT</p>
+          <h1 class="font-display text-3xl font-bold uppercase tracking-tight leading-none text-fg">
+            OHARA<span class="text-accent">.</span>
+          </h1>
         </div>
-        <h1 class="flex w-full flex-col items-center uppercase leading-none">
-          <span
-            class="w-full text-center text-5xl font-black tracking-[-0.07em] text-primary-container"
-          >
-            OHARA
-          </span>
-          <span
-            class="mt-2 w-full translate-x-[0.475em] text-center text-lg font-bold tracking-[0.95em] text-secondary-container"
-          >
-            REGISTER
-          </span>
-        </h1>
+        <span class="font-mono text-[10px] font-bold uppercase tracking-wider text-accent">
+          REGISTER
+        </span>
       </div>
 
-      <div
-        class="bg-surface p-8 border-l-4 border-primary-container shadow-[20px_20px_0px_0px_rgba(28,27,27,1)]"
-      >
-        <div class="flex justify-between items-start mb-10">
-          <div>
-            <h2 class="text-xs font-bold uppercase tracking-tighter text-on-surface">New User</h2>
-            <div class="h-[2px] w-8 bg-secondary-container mt-1"></div>
-          </div>
-        </div>
+      <div class="press-frame p-6">
+        <p class="mb-4 text-xs leading-relaxed text-fg-muted">
+          New accounts require admin approval before first sign-in.
+        </p>
 
         <div
           v-if="error"
-          class="mb-6 p-4 bg-error-container text-on-error-container text-xs font-bold uppercase border-l-4 border-error"
+          role="alert"
+          class="mb-4 rounded-[2px] border border-danger bg-danger-soft px-3 py-2.5 font-mono text-xs text-danger"
         >
           {{ error }}
         </div>
 
-        <form class="space-y-8" @submit.prevent="handleSubmit">
-          <div class="relative group">
-            <label
-              class="absolute -top-3 right-0 text-[10px] font-bold uppercase tracking-widest text-secondary-container bg-surface px-1 transition-all group-focus-within:text-primary"
-              for="system-id"
-            >
-              USERNAME
-            </label>
-            <div class="flex items-center bg-surface-container-highest sharp-focus transition-all">
-              <span class="material-symbols-outlined px-4 text-outline opacity-50 select-none">
-                terminal
-              </span>
-              <input
-                id="system-id"
-                v-model="systemId"
-                class="w-full bg-transparent border-0 py-4 pr-4 text-sm font-mono text-on-surface placeholder:text-surface-variant focus:ring-0 outline-none"
-                name="system-id"
-                placeholder="USERNAME"
-                type="text"
-                required
-                :disabled="isLoading"
-              />
-            </div>
-          </div>
-
-          <div class="relative group">
-            <label
-              class="absolute -top-3 right-0 text-[10px] font-bold uppercase tracking-widest text-secondary-container bg-surface px-1 transition-all group-focus-within:text-primary"
-              for="access-key"
-            >
-              PASSWORD
-            </label>
-            <div class="flex items-center bg-surface-container-highest sharp-focus transition-all">
-              <span class="material-symbols-outlined px-4 text-outline opacity-50 select-none">
-                key
-              </span>
-              <input
-                id="access-key"
-                v-model="accessKey"
-                class="w-full bg-transparent border-0 py-4 pr-4 text-sm font-mono text-on-surface placeholder:text-surface-variant focus:ring-0 outline-none"
-                name="access-key"
-                placeholder="••••••••••••"
-                type="password"
-                required
-                :disabled="isLoading"
-              />
-            </div>
-          </div>
-
-          <div class="pt-4 flex flex-col gap-4">
-            <button
-              type="submit"
+        <form class="space-y-4" @submit.prevent="handleSubmit">
+          <div class="space-y-1.5">
+            <label for="system-id" class="section-stamp block">Username</label>
+            <input
+              id="system-id"
+              v-model="systemId"
+              class="input-field font-mono"
+              name="system-id"
+              placeholder="username"
+              type="text"
+              autocomplete="username"
+              required
               :disabled="isLoading"
-              class="btn-primary w-full gap-3 py-4 text-lg font-black uppercase tracking-tighter"
-            >
-              <template v-if="isLoading">
-                REGISTERING...
-                <span class="material-symbols-outlined text-xl animate-spin">refresh</span>
-              </template>
-              <template v-else>
-                REGISTER
-                <span class="material-symbols-outlined text-xl">person_add</span>
-              </template>
-            </button>
-            <div
-              class="flex justify-between items-center text-[12px] font-bold uppercase tracking-tighter"
-            >
-              <RouterLink
-                class="text-secondary hover:text-secondary-fixed-dim transition-colors"
-                to="/login"
-              >
-                LOGIN
-              </RouterLink>
-            </div>
+            />
           </div>
+
+          <div class="space-y-1.5">
+            <label for="access-key" class="section-stamp block">Password</label>
+            <input
+              id="access-key"
+              v-model="accessKey"
+              class="input-field font-mono"
+              name="access-key"
+              placeholder="••••••••"
+              type="password"
+              autocomplete="new-password"
+              required
+              :disabled="isLoading"
+            />
+          </div>
+
+          <button type="submit" :disabled="isLoading" class="btn-primary mt-2 h-10 w-full">
+            <Loader2 v-if="isLoading" class="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>{{ isLoading ? 'Creating…' : 'Create account' }}</span>
+            <ArrowRight v-if="!isLoading" class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
+          </button>
         </form>
-
-        <div class="mt-12 grid grid-cols-2 gap-4 border-t-2 border-outline-variant/10 pt-8">
-          <div class="bg-surface-container-low p-4 flex flex-col gap-1">
-            <span class="text-[8px] font-bold text-surface-variant uppercase">Server Status</span>
-            <div class="flex items-center gap-2">
-              <span class="w-1.5 h-1.5 bg-secondary animate-pulse"></span>
-              <span class="text-[10px] font-mono text-on-surface uppercase tracking-tighter"
-                >SYNC_ACTIVE</span
-              >
-            </div>
-          </div>
-          <div class="bg-surface-container-low p-4 flex flex-col gap-1">
-            <span class="text-[8px] font-bold text-surface-variant uppercase">Node Location</span>
-            <div class="flex items-center gap-2 text-on-surface">
-              <span class="material-symbols-outlined text-[14px]">language</span>
-              <span class="text-[10px] font-mono uppercase tracking-tighter">EDGE_TOKYO_09</span>
-            </div>
-          </div>
-        </div>
       </div>
-    </main>
 
-    <div
-      class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary-container/5 rounded-full blur-[120px] pointer-events-none z-0"
-    ></div>
+      <p class="mt-5 text-center font-mono text-xs text-fg-muted">
+        Already registered?
+        <RouterLink to="/login" class="font-bold text-accent hover:underline">
+          SIGN IN →
+        </RouterLink>
+      </p>
+    </main>
   </div>
 </template>
-
-<style scoped>
-.sharp-focus:focus-within {
-  border-bottom: 2px solid var(--color-primary-container);
-}
-</style>

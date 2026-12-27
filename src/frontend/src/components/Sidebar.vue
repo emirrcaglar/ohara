@@ -1,167 +1,201 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { House, Laptop, Library, Settings, Terminal, ShieldCheck } from 'lucide-vue-next'
+import {
+  House,
+  Laptop,
+  Library,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  ShieldCheck,
+  Terminal,
+  User,
+} from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useDeviceStore } from '../stores/devices'
 import { getUserPfpUrl } from '../utils/userPfp'
-import UserModal from './UserModal.vue'
 
 defineOptions({
   name: 'AppSidebar',
 })
 
-const props = defineProps<{ open?: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ openAccount: [] }>()
 
+const COLLAPSE_KEY = 'ohara:sidebar-collapsed'
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const collapsed = ref(readCollapsed())
 const route = useRoute()
 const authStore = useAuthStore()
 const deviceStore = useDeviceStore()
 
-const navItems = [
+const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
+const isAdmin = computed(() => authStore.user?.role === 'admin')
+
+const primaryNav = [
   { name: 'Home', icon: House, path: '/' },
   { name: 'Library', icon: Library, path: '/library' },
   { name: 'Settings', icon: Settings, path: '/settings' },
-  { name: 'Logs', icon: Terminal, path: '/logs', adminOnly: true },
 ]
 
-const showUserModal = ref(false)
-const userPfpUrl = computed(() => getUserPfpUrl(authStore.user?.pfp))
+const adminNav = [
+  { name: 'Approvals', icon: ShieldCheck, path: '/admin/approvals' },
+  { name: 'Logs', icon: Terminal, path: '/logs' },
+]
 
-onMounted(() => {
-  if (!authStore.user?.lan) {
-    if (!deviceStore.hasLoaded) {
-      void deviceStore.fetchDevices(true).catch(() => {})
-    }
-    deviceStore.connectEvents()
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  try {
+    localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+  } catch {
+    // Ignore storage failures.
   }
-})
+}
+
+function isActive(path: string) {
+  if (path === '/') return route.path === '/'
+  return route.path === path || route.path.startsWith(`${path}/`)
+}
 </script>
 
 <template>
   <aside
-    class="fixed left-0 top-[env(safe-area-inset-top)] bottom-[env(safe-area-inset-bottom)] h-auto flex flex-col bg-surface-container-low z-40 w-64 border-0 rounded-0 transition-transform duration-200 md:top-0 md:bottom-0"
-    :class="props.open ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
+    class="hidden shrink-0 flex-col border-r-2 border-line-strong bg-surface transition-[width] duration-200 ease-out md:flex"
+    :class="collapsed ? 'w-16' : 'w-56'"
   >
-    <RouterLink
-      to="/"
-      class="p-8 flex flex-col gap-1 group cursor-pointer hover:opacity-80 transition-opacity"
-      @click="emit('close')"
+    <div
+      class="flex h-14 items-center border-b-2 border-line-strong"
+      :class="collapsed ? 'justify-center px-2' : 'justify-between px-4'"
     >
-      <span class="text-2xl font-bold tracking-tighter text-primary-container"> OHARA </span>
-    </RouterLink>
-
-    <nav class="flex-1 mt-4">
       <RouterLink
-        v-for="item in navItems"
-        v-show="!item.adminOnly || authStore.user?.role === 'admin'"
-        :key="item.name"
-        :to="item.path"
-        class="sharp-focus flex items-center gap-4 border-l-4 px-6 py-4 transition-[background-color,color,border-color] duration-150"
-        @click="emit('close')"
-        :class="
-          route.path === item.path
-            ? 'border-primary-container bg-surface-container-high font-black text-primary-container'
-            : 'border-transparent text-on-surface-variant hover:border-outline-variant/50 hover:bg-surface-container-high hover:text-primary'
-        "
+        v-if="!collapsed"
+        to="/"
+        class="focus-ring flex items-center gap-2 rounded-[2px] py-1 text-fg transition-opacity hover:opacity-80"
       >
-        <component :is="item.icon" class="w-5 h-5" />
-        <span class="uppercase tracking-tight text-sm">{{ item.name }}</span>
-      </RouterLink>
-    </nav>
-
-    <div v-if="!authStore.user?.lan && deviceStore.devices.length > 0" class="px-4 pb-3">
-      <RouterLink
-        to="/settings#pc-library"
-        class="sharp-focus group flex w-full items-center justify-between gap-3 border border-outline-variant/30 border-l-2 bg-surface-container px-3.5 py-2.5 text-left transition-[background-color,border-color] duration-150 hover:border-outline/60 hover:bg-surface-container-high"
-        :class="
-          deviceStore.onlineCount > 0
-            ? 'border-l-primary-container'
-            : 'border-l-outline-variant/50'
-        "
-        @click="emit('close')"
-      >
-        <div class="flex min-w-0 items-center gap-2.5">
-          <span
-            class="h-2 w-2 shrink-0"
-            :class="
-              deviceStore.onlineCount > 0
-                ? 'bg-primary-container shadow-[0_0_8px_var(--color-primary-container)]'
-                : 'bg-outline-variant/60'
-            "
-            aria-hidden="true"
-          />
-          <div class="min-w-0">
-            <p class="font-mono text-[10px] font-bold uppercase tracking-widest text-on-surface">
-              {{ deviceStore.onlineCount }}/{{ deviceStore.devices.length }} Devices
-            </p>
-            <p class="truncate text-[10px] text-on-surface-variant">
-              {{
-                deviceStore.onlineCount > 0
-                  ? 'Streaming to library'
-                  : 'All synced devices offline'
-              }}
-            </p>
-          </div>
-        </div>
-        <Laptop
-          class="h-3.5 w-3.5 shrink-0 text-outline transition-colors group-hover:text-primary"
-          aria-hidden="true"
-        />
-      </RouterLink>
-    </div>
-
-    <div v-if="authStore.user?.role === 'admin'" class="px-4 pb-3">
-      <RouterLink
-        to="/admin/approvals"
-        class="btn-secondary group w-full justify-between px-4 py-3.5 text-left text-xs font-bold uppercase tracking-tighter text-primary-container"
-        @click="emit('close')"
-      >
-        <div class="flex items-center gap-3">
-          <ShieldCheck class="w-4 h-4" />
-          USER_APPROVALS
-        </div>
-        <span
-          class="material-symbols-outlined text-lg transition-transform duration-150 group-hover:translate-x-0.5"
-          aria-hidden="true"
-        >
-          chevron_right
+        <span class="h-2.5 w-2.5 rounded-full led-accent" aria-hidden="true" />
+        <span class="font-display text-base font-bold uppercase tracking-tight">
+          OHARA<span class="text-accent">.</span>
         </span>
       </RouterLink>
+
+      <button
+        type="button"
+        class="btn-icon h-8 w-8"
+        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        @click="toggleCollapsed"
+      >
+        <PanelLeftOpen v-if="collapsed" class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+        <PanelLeftClose v-else class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+      </button>
     </div>
 
-    <button
-      type="button"
-      class="group sharp-focus flex w-full items-center gap-3 border-t border-outline-variant/25 bg-surface-container p-4 text-left transition-colors duration-150 hover:bg-surface-container-high active:translate-y-px"
-      @click="showUserModal = true"
-    >
-      <div
-        class="w-10 h-10 bg-surface-container-highest flex items-center justify-center shrink-0 overflow-hidden"
+    <nav class="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5" aria-label="Primary">
+      <RouterLink
+        v-for="item in primaryNav"
+        :key="item.path"
+        :to="item.path"
+        :title="collapsed ? item.name : undefined"
+        class="focus-ring flex h-9 items-center rounded-[2px] border font-mono text-xs font-semibold uppercase tracking-wider transition-colors"
+        :class="[
+          collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+          isActive(item.path)
+            ? 'border-accent bg-accent text-accent-fg'
+            : 'border-transparent text-fg-muted hover:border-line hover:bg-elevated hover:text-fg',
+        ]"
       >
-        <img
-          v-if="userPfpUrl"
-          :src="userPfpUrl"
-          class="w-full h-full object-cover grayscale brightness-75 contrast-125 transition-[filter] duration-150 group-hover:grayscale-0 group-hover:brightness-100"
-          alt="User avatar"
+        <component
+          :is="item.icon"
+          class="h-4 w-4 shrink-0"
+          :stroke-width="isActive(item.path) ? 2.2 : 1.75"
+          aria-hidden="true"
         />
-        <span v-else class="material-symbols-outlined text-primary-container">person</span>
-      </div>
-      <div class="flex-1 overflow-hidden">
-        <div class="truncate font-bold text-[10px] text-on-surface uppercase tracking-widest">
-          {{ authStore.user?.username || 'GUEST_USER' }}
-        </div>
-        <div class="text-[9px] text-secondary opacity-80 uppercase">
-          {{ authStore.user?.role || 'CONNECTED' }}
-        </div>
-      </div>
-      <span
-        class="material-symbols-outlined text-base text-outline transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-primary"
-        aria-hidden="true"
-      >
-        unfold_more
-      </span>
-    </button>
+        <span v-if="!collapsed" class="truncate">{{ item.name }}</span>
+      </RouterLink>
 
-    <UserModal :open="showUserModal" @close="showUserModal = false" />
+      <template v-if="isAdmin">
+        <div class="my-2.5 border-t border-line" />
+        <p v-if="!collapsed" class="section-stamp px-2.5 pb-1">Admin // Sys</p>
+        <RouterLink
+          v-for="item in adminNav"
+          :key="item.path"
+          :to="item.path"
+          :title="collapsed ? item.name : undefined"
+          class="focus-ring flex h-9 items-center rounded-[2px] border font-mono text-xs font-semibold uppercase tracking-wider transition-colors"
+          :class="[
+            collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+            isActive(item.path)
+              ? 'border-accent bg-accent text-accent-fg'
+              : 'border-transparent text-fg-muted hover:border-line hover:bg-elevated hover:text-fg',
+          ]"
+        >
+          <component
+            :is="item.icon"
+            class="h-4 w-4 shrink-0"
+            :stroke-width="isActive(item.path) ? 2.2 : 1.75"
+            aria-hidden="true"
+          />
+          <span v-if="!collapsed" class="truncate">{{ item.name }}</span>
+        </RouterLink>
+      </template>
+    </nav>
+
+    <div class="flex flex-col gap-2 border-t-2 border-line-strong p-2.5">
+      <RouterLink
+        v-if="!authStore.user?.lan && deviceStore.devices.length > 0"
+        to="/settings#pc-library"
+        :title="`${deviceStore.onlineCount}/${deviceStore.devices.length} devices online`"
+        class="focus-ring flex items-center rounded-[2px] border border-line bg-elevated font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors hover:border-line-strong"
+        :class="collapsed ? 'h-9 justify-center px-0' : 'justify-between gap-2 px-2.5 py-2'"
+      >
+        <span class="flex min-w-0 items-center gap-2">
+          <span
+            class="h-2 w-2 shrink-0 rounded-full"
+            :class="deviceStore.onlineCount > 0 ? 'led-online' : 'bg-fg-subtle'"
+            aria-hidden="true"
+          />
+          <span v-if="!collapsed" class="truncate text-fg tabular-nums">
+            {{ deviceStore.onlineCount }}/{{ deviceStore.devices.length }} SYNC
+          </span>
+        </span>
+        <Laptop v-if="!collapsed" class="h-3.5 w-3.5 shrink-0 text-fg-muted" :stroke-width="2" aria-hidden="true" />
+      </RouterLink>
+
+      <button
+        type="button"
+        class="focus-ring flex items-center rounded-[2px] border border-transparent text-left transition-colors hover:border-line hover:bg-elevated"
+        :class="collapsed ? 'h-10 justify-center px-0' : 'gap-2.5 px-2 py-1.5'"
+        aria-label="Account"
+        :title="collapsed ? authStore.user?.username || 'Account' : undefined"
+        @click="emit('openAccount')"
+      >
+        <div
+          class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-line-strong bg-elevated"
+        >
+          <img
+            v-if="userPfpUrl"
+            :src="userPfpUrl"
+            class="h-full w-full object-cover"
+            alt="User avatar"
+          />
+          <User v-else class="h-3.5 w-3.5 text-fg-muted" :stroke-width="2" aria-hidden="true" />
+        </div>
+        <div v-if="!collapsed" class="min-w-0 flex-1">
+          <p class="truncate font-display text-xs font-bold uppercase tracking-tight text-fg">
+            {{ authStore.user?.username || 'Account' }}
+          </p>
+          <p class="truncate font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+            {{ authStore.user?.lan ? 'LOCAL LAN' : authStore.user?.role || 'MEMBER' }}
+          </p>
+        </div>
+      </button>
+    </div>
   </aside>
 </template>

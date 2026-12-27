@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { Download, Pause, Play, Trash2 } from 'lucide-vue-next'
 import { createLogStream } from '../api/logs'
 import type { LogEntry } from '../types/api'
 
@@ -10,39 +11,28 @@ let eventSource: EventSource | null = null
 
 const entryCount = computed(() => entries.value.length)
 
-function formatTime(isoString: string): string {
-  const d = new Date(isoString)
+function formatTime(value: string): string {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   const ss = String(d.getSeconds()).padStart(2, '0')
-  const ms = String(d.getMilliseconds()).padStart(3, '0')
-  return `[${hh}:${mm}:${ss}:${ms}]`
+  return `${hh}:${mm}:${ss}`
 }
 
 function levelClass(level: string): string {
   switch (level) {
     case 'INFO':
-      return 'text-primary'
+      return 'text-fg-muted'
     case 'WARN':
-      return 'text-primary-container'
+      return 'text-accent font-bold'
     case 'ERR':
-      return 'text-secondary-container font-bold'
+      return 'text-danger font-bold'
     case 'SYS':
-      return 'text-secondary'
+      return 'text-success font-bold'
     default:
-      return 'text-outline'
+      return 'text-fg-subtle'
   }
-}
-
-function rowClass(level: string): string {
-  const base = 'flex gap-4 py-0.5 group hover:bg-surface-container-high transition-colors'
-  if (level === 'ERR')
-    return base + ' bg-secondary-container/5 border-l-2 border-secondary-container'
-  return base
-}
-
-function msgClass(level: string): string {
-  return level === 'ERR' ? 'text-secondary-container' : 'text-on-surface'
 }
 
 async function scrollToBottom() {
@@ -56,7 +46,7 @@ function startStream() {
   if (eventSource) return
   eventSource = createLogStream((entry) => {
     entries.value.push(entry)
-    scrollToBottom()
+    void scrollToBottom()
   })
   isStreaming.value = true
 }
@@ -70,11 +60,8 @@ function stopStream() {
 }
 
 function toggleStream() {
-  if (isStreaming.value) {
-    stopStream()
-  } else {
-    startStream()
-  }
+  if (isStreaming.value) stopStream()
+  else startStream()
 }
 
 function clearLogs() {
@@ -84,7 +71,8 @@ function clearLogs() {
 function exportCsv() {
   const rows = ['time,level,message']
   for (const e of entries.value) {
-    const time = new Date(e.time).toISOString()
+    const parsed = new Date(e.time)
+    const time = Number.isNaN(parsed.getTime()) ? e.time : parsed.toISOString()
     const msg = e.message.replace(/"/g, '""')
     rows.push(`"${time}","${e.level}","${msg}"`)
   }
@@ -107,115 +95,89 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col min-h-0">
-    <!-- Controls Bar -->
-    <div
-      class="bg-surface-container-low px-6 py-3 flex justify-between items-center border-b border-surface-container-high"
-    >
-      <!-- Left: stream status + entry count -->
-      <div class="flex items-center gap-3">
-        <!-- Streaming indicator -->
-        <div class="flex items-center gap-2">
-          <span v-if="isStreaming" class="w-2 h-2 bg-secondary-container animate-pulse"></span>
-          <span v-else class="w-2 h-2 bg-outline"></span>
-          <span
-            :class="
-              isStreaming
-                ? 'text-[10px] font-bold text-secondary uppercase tracking-widest'
-                : 'text-[10px] font-bold text-outline uppercase tracking-widest'
-            "
-          >
-            {{ isStreaming ? 'Live Stream Active' : 'Stream Paused' }}
-          </span>
-        </div>
-
-        <!-- Separator -->
-        <div class="h-4 w-px bg-surface-container-highest"></div>
-
-        <!-- Entry count -->
-        <span class="text-[10px] font-mono text-outline uppercase"> {{ entryCount }} ENTRIES </span>
-      </div>
-
-      <!-- Right: action buttons -->
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- Clear Logs -->
-        <button
-          type="button"
-          class="btn-secondary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-          :disabled="entryCount === 0"
-          @click="clearLogs"
-        >
-          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true"
-            >delete_sweep</span
-          >
-          Clear Logs
-        </button>
-
-        <!-- Export CSV -->
-        <button
-          type="button"
-          class="btn-secondary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-          :disabled="entryCount === 0"
-          @click="exportCsv"
-        >
-          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true"
-            >download</span
-          >
-          Export CSV
-        </button>
-
-        <!-- Pause / Resume Feed -->
-        <button
-          type="button"
-          class="btn-primary px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-          @click="toggleStream"
-        >
-          <span class="material-symbols-outlined text-base leading-none" aria-hidden="true">
-            {{ isStreaming ? 'pause' : 'play_arrow' }}
-          </span>
-          {{ isStreaming ? 'Pause Feed' : 'Resume Feed' }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Terminal Console -->
-    <div class="flex-1 bg-surface-container-lowest overflow-hidden flex flex-col min-h-0">
-      <!-- Terminal header bar -->
-      <div
-        class="flex items-center justify-between px-4 py-1 bg-surface-container-low border-b border-surface-container-high text-[9px] text-outline font-mono"
-      >
-        <span>OHARA_KERNEL_FEED_V1.LOG</span>
-        <span>UTF-8 // MONO_GRID</span>
-      </div>
-
-      <!-- Scrollable log list -->
-      <div ref="logContainer" class="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed">
-        <!-- Empty state -->
-        <div v-if="entries.length === 0" class="h-full flex items-center justify-center">
-          <span class="text-outline text-[10px] font-mono uppercase tracking-widest">
-            AWAITING LOG STREAM...
-          </span>
-        </div>
-
-        <!-- Log entries -->
-        <template v-else>
-          <div v-for="(entry, index) in entries" :key="index" :class="rowClass(entry.level)">
-            <!-- Timestamp -->
-            <span class="text-outline-variant shrink-0 w-28">
-              {{ formatTime(entry.time) }}
-            </span>
-
-            <!-- Level badge -->
-            <span class="shrink-0 w-16" :class="levelClass(entry.level)">
-              {{ entry.level }}
-            </span>
-
-            <!-- Message -->
-            <span :class="msgClass(entry.level)">
-              {{ entry.message }}
+  <div class="flex min-h-0 flex-1 flex-col px-4 py-6 md:px-8 md:py-8">
+    <div class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-5">
+      <header class="flex flex-wrap items-end justify-between gap-3 border-b-2 border-line-strong pb-4">
+        <div>
+          <p class="section-stamp mb-1">Telemetry</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <h1 class="font-display text-2xl font-bold uppercase tracking-tight leading-none text-fg md:text-3xl">
+              Server logs
+            </h1>
+            <span class="inline-flex items-center gap-1.5 rounded-[2px] border border-line-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-fg-muted">
+              <span
+                class="h-1.5 w-1.5 rounded-full"
+                :class="isStreaming ? 'led-online animate-pulse' : 'bg-fg-subtle'"
+                aria-hidden="true"
+              />
+              {{ isStreaming ? 'LIVE' : 'PAUSED' }} · {{ entryCount }}
             </span>
           </div>
-        </template>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="entryCount === 0"
+            @click="clearLogs"
+          >
+            <Trash2 class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="entryCount === 0"
+            @click="exportCsv"
+          >
+            <Download class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+
+          <button type="button" class="btn-primary" @click="toggleStream">
+            <Pause v-if="isStreaming" class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <Play v-else class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isStreaming ? 'Pause' : 'Resume' }}</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="press-frame flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          ref="logContainer"
+          class="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed"
+        >
+          <div
+            v-if="entries.length === 0"
+            class="flex h-full items-center justify-center uppercase tracking-wider text-fg-subtle"
+          >
+            Waiting for log stream…
+          </div>
+
+          <div v-else class="space-y-0.5">
+            <div
+              v-for="(entry, index) in entries"
+              :key="index"
+              class="flex gap-3 rounded-[2px] px-2 py-1 transition-colors hover:bg-elevated"
+              :class="entry.level === 'ERR' ? 'bg-danger-soft/70' : ''"
+            >
+              <span class="w-18 shrink-0 text-fg-subtle tabular-nums">
+                {{ formatTime(entry.time) }}
+              </span>
+              <span class="w-12 shrink-0" :class="levelClass(entry.level)">
+                {{ entry.level }}
+              </span>
+              <span
+                class="min-w-0 break-words"
+                :class="entry.level === 'ERR' ? 'text-danger' : 'text-fg'"
+              >
+                {{ entry.message }}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

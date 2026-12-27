@@ -3,16 +3,18 @@ import LANSetupPanel from '../components/LANSetupPanel.vue'
 </script>
 
 <template>
-  <main class="min-h-dvh bg-surface-container-lowest p-4 text-on-surface md:p-12">
-    <section
-      class="mx-auto max-w-xl space-y-6 border border-outline-variant/35 border-l-4 border-l-primary-container bg-surface p-6 md:p-8"
-    >
-      <header class="border-b border-outline-variant/25 pb-5">
-        <p class="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-secondary">
-          OHARA · DEVICE_SYNC
-        </p>
-        <h1 class="text-3xl font-black uppercase tracking-tight">Connect this device</h1>
+  <main class="dot-canvas min-h-dvh px-4 py-8 text-fg md:py-12">
+    <section class="press-frame mx-auto max-w-xl p-6 md:p-7">
+      <header class="mb-6 flex items-end justify-between gap-3 border-b-2 border-line-strong pb-4">
+        <div>
+          <p class="section-stamp mb-1">OHARA // Local Companion</p>
+          <h1 class="font-display text-xl font-bold uppercase tracking-tight text-fg">
+            Connect this device
+          </h1>
+        </div>
+        <span class="h-2.5 w-2.5 rounded-full led-accent" aria-hidden="true" />
       </header>
+
       <LANSetupPanel />
     </section>
   </main>

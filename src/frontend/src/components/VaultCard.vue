@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { BookOpen, Info, WifiOff } from 'lucide-vue-next'
 import type { MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
@@ -10,6 +11,7 @@ const props = defineProps<{
   stats?: string
   category?: string
   readOnly?: boolean
+  index?: number
 }>()
 
 const emit = defineEmits<{
@@ -19,6 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const menuOpen = ref(false)
+const showDetails = ref(false)
 const coverFailed = ref(false)
 
 watch(
@@ -31,6 +34,11 @@ watch(
 const isOffline = computed(() => props.manga.online === false)
 const isDeviceOnly = computed(() => props.manga.id < 0)
 
+const progressPercent = computed(() => {
+  if (!props.manga.pageCount || props.manga.currentPage <= 0) return 0
+  return Math.min(100, Math.round(((props.manga.currentPage + 1) / props.manga.pageCount) * 100))
+})
+
 const sourceSummary = computed(() => {
   if (!props.manga.sources?.length) return ''
   return props.manga.sources
@@ -41,6 +49,8 @@ const sourceSummary = computed(() => {
     })
     .join(', ')
 })
+
+const hasReleaseDetails = computed(() => Boolean(props.manga?.metadata || sourceSummary.value))
 
 const menuItems: ActionMenuItem[] = [
   { id: 'move', label: 'Move', icon: 'drive_file_move' },
@@ -60,69 +70,70 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
 
 <template>
   <article
-    class="group relative flex h-full flex-col border border-outline-variant/25 bg-surface-container-low transition-[background-color,border-color,opacity] duration-150"
-    :class="[
-      menuOpen ? 'z-20' : '',
-      isOffline
-        ? 'cursor-not-allowed opacity-70 hover:border-outline-variant/45'
-        : 'cursor-pointer hover:border-outline-variant/60 hover:bg-surface-container-high',
-    ]"
-    @click="handleClick"
+    class="press-card-interactive group relative flex flex-col p-2"
+    :class="[menuOpen || showDetails ? 'z-20' : '', isOffline ? 'opacity-65' : '']"
   >
     <div
-      class="relative flex aspect-3/4 items-center justify-center overflow-hidden bg-surface-container-lowest"
+      class="relative aspect-[2/3] w-full overflow-hidden rounded-[1px] border border-line bg-elevated"
+      :class="isOffline ? 'cursor-not-allowed' : 'cursor-pointer'"
+      @click="handleClick"
     >
       <img
         v-if="coverUrl && !coverFailed"
         :src="coverUrl"
         alt=""
-        class="h-full w-full object-cover grayscale transition-[filter,opacity,transform] duration-200"
-        :class="
-          isOffline
-            ? 'opacity-45'
-            : 'opacity-80 group-hover:scale-[1.02] group-hover:opacity-100 group-hover:grayscale-0'
-        "
+        class="h-full w-full object-cover transition-transform duration-300"
+        :class="isOffline ? 'opacity-45 grayscale' : 'group-hover:scale-[1.03]'"
         loading="lazy"
         decoding="async"
         @error="coverFailed = true"
       />
       <div
         v-else
-        class="flex flex-col items-center gap-2 px-3 text-center text-on-surface-variant"
+        class="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-fg-subtle"
       >
-        <span class="material-symbols-outlined text-2xl opacity-45" aria-hidden="true">
-          {{ isOffline ? 'cloud_off' : 'menu_book' }}
-        </span>
-        <span class="font-mono text-[9px] uppercase tracking-wider opacity-75">
-          {{ isOffline ? 'Device offline' : 'No cover' }}
+        <WifiOff v-if="isOffline" class="h-6 w-6" :stroke-width="1.75" aria-hidden="true" />
+        <BookOpen v-else class="h-6 w-6" :stroke-width="1.75" aria-hidden="true" />
+        <span class="font-mono text-[10px] uppercase tracking-wider">
+          {{ isOffline ? 'OFFLINE' : 'NO COVER' }}
         </span>
       </div>
 
       <span
-        class="pointer-events-none absolute left-2 top-2 bg-secondary-container px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-on-secondary-container"
-        >{{ manga.fileExtension }}</span
+        v-if="typeof index === 'number'"
+        class="pointer-events-none absolute left-1.5 top-1.5 rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
       >
+        {{ String(index + 1).padStart(2, '0') }}
+      </span>
 
       <span
         v-if="isOffline"
-        class="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/40 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface-variant backdrop-blur-sm"
+        class="pointer-events-none absolute bottom-2 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-[1px] bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white/85"
       >
-        <span class="h-1.5 w-1.5 shrink-0 bg-outline" aria-hidden="true" />
-        <span class="truncate">Offline · {{ manga.deviceName || 'Device' }}</span>
+        OFFLINE · {{ manga.deviceName || 'Device' }}
       </span>
       <span
         v-else-if="isDeviceOnly && manga.deviceName"
-        class="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1.5 border border-outline-variant/35 bg-surface-container-lowest/90 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-on-surface backdrop-blur-sm"
+        class="pointer-events-none absolute bottom-2 left-1.5 inline-flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded-[1px] bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white"
       >
-        <span
-          class="h-1.5 w-1.5 shrink-0 bg-primary-container shadow-[0_0_6px_var(--color-primary-container)]"
-          aria-hidden="true"
-        />
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full led-online" aria-hidden="true" />
         <span class="truncate">{{ manga.deviceName }}</span>
       </span>
+
+      <div
+        v-if="progressPercent > 0"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/55"
+        aria-hidden="true"
+      >
+        <div class="h-full bg-accent" :style="{ width: `${progressPercent}%` }" />
+      </div>
     </div>
 
-    <div v-if="!readOnly" class="absolute right-2 top-2">
+    <div
+      v-if="!readOnly"
+      class="absolute right-3.5 top-3.5 transition-opacity md:opacity-0 md:group-hover:opacity-100"
+      :class="menuOpen ? 'md:opacity-100' : ''"
+    >
       <ActionMenu
         :label="`Actions for ${mangaTitle(manga)}`"
         :items="menuItems"
@@ -131,69 +142,66 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
       />
     </div>
 
-    <div class="relative flex flex-1 flex-col p-2.5 md:p-4">
-      <p class="mb-1 hidden text-[9px] font-bold uppercase tracking-widest text-secondary md:block">
-        {{ category }}
-      </p>
-      <h3
-        :title="manga.fileName || manga.title"
-        class="mb-1 overflow-hidden text-xs font-bold uppercase leading-tight tracking-tight transition-colors wrap-anywhere md:mb-2 md:text-lg"
-        :class="isOffline ? 'text-on-surface-variant' : 'group-hover:text-primary'"
+    <div class="mt-2.5 flex min-w-0 flex-1 flex-col space-y-0.5 px-0.5">
+      <button
+        type="button"
+        class="focus-ring block w-full text-left"
+        :class="isOffline ? 'cursor-not-allowed' : ''"
+        @click="handleClick"
       >
-        {{ mangaTitle(manga) }}
-      </h3>
-      <p
-        v-if="mangaSubtitle(manga)"
-        class="mb-2 text-[10px] text-on-surface-variant wrap-anywhere md:text-xs"
-      >
+        <h3
+          :title="manga.fileName || manga.title"
+          class="line-clamp-2 font-display text-xs font-bold uppercase leading-snug tracking-tight transition-colors"
+          :class="isOffline ? 'text-fg-muted' : 'text-fg group-hover:text-accent'"
+        >
+          {{ mangaTitle(manga) }}
+        </h3>
+      </button>
+
+      <p v-if="mangaSubtitle(manga)" class="truncate font-mono text-[10px] text-fg-muted">
         {{ mangaSubtitle(manga) }}
       </p>
-      <details
-        v-if="manga?.metadata || sourceSummary"
-        class="mb-3 text-[10px] text-on-surface-variant md:text-xs"
+
+      <div class="mt-auto flex items-center justify-between gap-2 pt-1.5">
+        <span class="font-mono text-[10px] font-semibold text-fg-subtle tabular-nums">
+          {{ manga.currentPage > 0 ? `P.${manga.currentPage + 1}/` : '' }}{{ manga.pageCount }}P
+        </span>
+
+        <button
+          v-if="hasReleaseDetails"
+          type="button"
+          class="btn-icon h-6 w-6"
+          :aria-expanded="showDetails"
+          aria-label="Release details"
+          title="Release details"
+          @click.stop="showDetails = !showDetails"
+        >
+          <Info class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+        </button>
+      </div>
+
+      <dl
+        v-if="showDetails && hasReleaseDetails"
+        class="mt-2 space-y-1.5 rounded-[2px] border border-line-strong bg-elevated p-2.5 text-[11px] text-fg-muted"
         @click.stop
       >
-        <summary
-          class="inline-flex cursor-pointer items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-outline transition-colors hover:text-primary"
-        >
-          Release details
-        </summary>
-        <dl class="mt-2 space-y-1 border-l-2 border-outline-variant/40 pl-2.5 wrap-anywhere">
-          <div>
-            <dt class="font-bold text-on-surface">Filename</dt>
-            <dd>{{ manga.fileName || manga.title }}</dd>
-          </div>
-          <div v-if="sourceSummary">
-            <dt class="font-bold text-on-surface">Available on</dt>
-            <dd>{{ sourceSummary }}</dd>
-          </div>
-          <div v-if="manga.metadata?.group">
-            <dt class="font-bold text-on-surface">Group</dt>
-            <dd>{{ manga.metadata.group }}</dd>
-          </div>
-          <div v-if="manga.metadata?.language">
-            <dt class="font-bold text-on-surface">Language</dt>
-            <dd>{{ manga.metadata.language }}</dd>
-          </div>
-        </dl>
-      </details>
-      <div
-        class="mt-auto flex items-center justify-between border-t border-outline-variant/15 pt-1.5 md:pt-2"
-      >
-        <span class="font-mono text-[9px] text-outline md:text-[10px]">{{ stats }}</span>
-        <span
-          v-if="isOffline"
-          class="material-symbols-outlined text-sm text-outline"
-          aria-hidden="true"
-          >cloud_off</span
-        >
-        <span
-          v-else
-          class="material-symbols-outlined text-sm text-primary transition-transform duration-150 group-hover:translate-x-0.5"
-          aria-hidden="true"
-          >arrow_forward</span
-        >
-      </div>
+        <div>
+          <dt class="section-stamp text-[9px]">File</dt>
+          <dd class="break-all font-mono text-[10px] text-fg">{{ manga.fileName || manga.title }}</dd>
+        </div>
+        <div v-if="sourceSummary">
+          <dt class="section-stamp text-[9px]">Available on</dt>
+          <dd class="text-fg">{{ sourceSummary }}</dd>
+        </div>
+        <div v-if="manga.metadata?.group">
+          <dt class="section-stamp text-[9px]">Group</dt>
+          <dd class="text-fg">{{ manga.metadata.group }}</dd>
+        </div>
+        <div v-if="manga.metadata?.language">
+          <dt class="section-stamp text-[9px]">Language</dt>
+          <dd class="text-fg">{{ manga.metadata.language }}</dd>
+        </div>
+      </dl>
     </div>
   </article>
 </template>

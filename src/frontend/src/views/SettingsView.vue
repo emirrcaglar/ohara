@@ -11,12 +11,15 @@ import type { DeviceInfo } from '../api/devices'
 import LANSetupPanel from '../components/LANSetupPanel.vue'
 import {
   Check,
+  ChevronDown,
   Copy,
   Download,
   Laptop,
+  Moon,
   Pencil,
   Plus,
   RefreshCw,
+  Sun,
   Terminal,
   Trash2,
   X,
@@ -33,9 +36,9 @@ const { rightToLeftSwipeForManga, scrollReadingForManga, isLoading, error } =
 const { devices, loading: devicesLoading, onlineCount } = storeToRefs(deviceStore)
 
 const isSavingPreference = ref(false)
-
 const preferenceError = computed(() => error.value)
 const isLoadingPreferences = computed(() => isLoading.value && !preferencesStore.hasLoaded)
+
 const lanToken = ref('')
 const lanStatus = ref('')
 const lanBusy = ref(false)
@@ -200,13 +203,11 @@ onMounted(() => {
 
 async function toggleRightToLeftSwipeForManga() {
   if (scrollReadingForManga.value || isLoadingPreferences.value || isSavingPreference.value) return
-
   isSavingPreference.value = true
-
   try {
     await preferencesStore.setRightToLeftSwipeForManga(!rightToLeftSwipeForManga.value)
   } catch {
-    // The store rolls back optimistic state and exposes the error label.
+    // Store rolls back optimistic state.
   } finally {
     isSavingPreference.value = false
   }
@@ -214,13 +215,11 @@ async function toggleRightToLeftSwipeForManga() {
 
 async function toggleScrollReadingForManga() {
   if (isLoadingPreferences.value || isSavingPreference.value) return
-
   isSavingPreference.value = true
-
   try {
     await preferencesStore.setScrollReadingForManga(!scrollReadingForManga.value)
   } catch {
-    // The store rolls back optimistic state and exposes the error label.
+    // Store rolls back optimistic state.
   } finally {
     isSavingPreference.value = false
   }
@@ -228,527 +227,379 @@ async function toggleScrollReadingForManga() {
 </script>
 
 <template>
-  <main
-    class="flex-1 min-h-0 overflow-y-auto bg-surface-container-lowest p-4 md:p-8 flex flex-col gap-8"
-  >
-    <section class="flex-1 space-y-6">
-      <div class="flex justify-between items-end border-b-0">
-        <div>
-          <h1
-            class="font-display text-4xl font-black text-on-surface tracking-tighter uppercase leading-none"
-          >
-            SETTINGS
-          </h1>
-          <p class="font-body text-secondary text-xs font-bold tracking-[0.2em] mt-2 uppercase">
-            SYSTEM_CONFIGURATION
-          </p>
-        </div>
-      </div>
+  <main class="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8">
+    <div class="mx-auto max-w-3xl space-y-8 pb-8">
+      <header class="border-b-2 border-line-strong pb-4">
+        <p class="section-stamp mb-1">Configuration</p>
+        <h1 class="font-display text-2xl font-bold uppercase tracking-tight leading-none text-fg md:text-3xl">
+          Settings
+        </h1>
+      </header>
 
-      <div class="bg-surface p-4 md:p-8">
-        <div class="bg-surface-container-low p-6 md:p-8 grid gap-8 md:grid-cols-[1fr_18rem]">
-          <div class="space-y-3">
-            <span
-              class="font-body text-secondary text-[10px] font-bold uppercase tracking-[0.24em]"
+      <!-- Appearance -->
+      <section class="space-y-3" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading" class="section-stamp text-fg">Surface Theme</h2>
+
+        <div class="press-card divide-y divide-line">
+          <div class="flex items-center justify-between gap-4 px-5 py-4">
+            <div class="min-w-0">
+              <p class="font-display text-sm font-bold uppercase text-fg">Display Palette</p>
+              <p class="mt-0.5 text-xs text-fg-muted">
+                Switch between matte charcoal dark and archival paper light. Saved locally.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="isLight"
+              :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'"
+              class="btn-secondary shrink-0 px-3 py-1.5"
+              @click="toggleTheme"
             >
-              INTERFACE
-            </span>
-            <h2 class="font-display text-2xl font-black text-on-surface uppercase tracking-tighter">
-              Appearance
-            </h2>
-            <p class="font-body text-on-surface-variant text-sm leading-6 max-w-xl">
-              Switch between the default dark terminal palette and the Kinetic Terminal Light
-              design. This setting is saved locally on this device.
-            </p>
+              <Sun v-if="isLight" class="h-3.5 w-3.5 text-accent" :stroke-width="2" aria-hidden="true" />
+              <Moon v-else class="h-3.5 w-3.5 text-accent" :stroke-width="2" aria-hidden="true" />
+              <span>{{ isLight ? 'Light' : 'Dark' }}</span>
+            </button>
           </div>
+        </div>
+      </section>
+
+      <!-- Reading Preferences -->
+      <section class="space-y-3" aria-labelledby="reading-heading">
+        <h2 id="reading-heading" class="section-stamp text-fg">Reader Controls</h2>
+
+        <div
+          v-if="preferenceError"
+          role="alert"
+          class="rounded-[2px] border border-danger bg-danger-soft px-3.5 py-2.5 font-mono text-xs text-danger"
+        >
+          {{ preferenceError }}
+        </div>
+
+        <div class="press-card divide-y divide-line">
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="scrollReadingForManga"
+            aria-label="Scroll reading for manga"
+            :disabled="isLoadingPreferences || isSavingPreference"
+            class="focus-ring flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-elevated/50 disabled:opacity-50"
+            @click="toggleScrollReadingForManga"
+          >
+            <div class="min-w-0">
+              <p class="font-display text-sm font-bold uppercase text-fg">Continuous scroll</p>
+              <p class="mt-0.5 text-xs text-fg-muted">
+                Scroll vertically through pages instead of flipping one page at a time.
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2.5">
+              <span class="hidden font-mono text-[10px] font-bold uppercase text-fg-subtle sm:inline">
+                {{ scrollReadingForManga ? '[ ON ]' : '[ OFF ]' }}
+              </span>
+              <span class="hw-switch" :data-on="scrollReadingForManga">
+                <span class="hw-switch-thumb" />
+              </span>
+            </div>
+          </button>
 
           <button
             type="button"
-            class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 hover:border-outline/60 hover:bg-surface-container-highest active:translate-y-px"
-            :class="isLight ? 'border-l-primary-container' : 'border-l-outline-variant/50'"
             role="switch"
-            :aria-checked="isLight"
-            :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'"
-            @click="toggleTheme"
+            :aria-checked="rightToLeftSwipeForManga"
+            aria-label="Right to left swipe for manga"
+            :disabled="scrollReadingForManga || isLoadingPreferences || isSavingPreference"
+            class="focus-ring flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-elevated/50 disabled:opacity-45"
+            @click="toggleRightToLeftSwipeForManga"
           >
-            <div class="flex h-full flex-col justify-between gap-8">
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <p
-                    class="font-body text-[10px] font-bold text-secondary uppercase tracking-widest"
-                  >
-                    THEME_MODE
-                  </p>
-                  <p
-                    class="font-display mt-2 text-lg font-black text-on-surface uppercase tracking-tighter"
-                  >
-                    {{ isLight ? 'Light mode' : 'Dark mode' }}
-                  </p>
-                </div>
-
-                <div
-                  class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
-                >
-                  <div
-                    class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
-                    :class="
-                      isLight
-                        ? 'translate-x-6 bg-primary-container'
-                        : 'translate-x-0 bg-outline-variant/60'
-                    "
-                  ></div>
-                </div>
-              </div>
-
-              <div class="flex items-end justify-between gap-4">
-                <span
-                  class="font-body text-[10px] text-on-surface-variant uppercase tracking-widest"
-                >
-                  {{ isLight ? 'KINETIC_TERMINAL_LIGHT' : 'TERMINAL_DARK' }}
-                </span>
-                <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
-                  {{ isLight ? 'light_mode' : 'dark_mode' }}
-                </span>
-              </div>
+            <div class="min-w-0">
+              <p class="font-display text-sm font-bold uppercase text-fg">Right-to-left pages</p>
+              <p class="mt-0.5 text-xs text-fg-muted">
+                Traditional manga reading order when using paged mode.
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2.5">
+              <span class="hidden font-mono text-[10px] font-bold uppercase text-fg-subtle sm:inline">
+                {{ rightToLeftSwipeForManga && !scrollReadingForManga ? '[ ON ]' : '[ OFF ]' }}
+              </span>
+              <span
+                class="hw-switch"
+                :data-on="rightToLeftSwipeForManga && !scrollReadingForManga"
+              >
+                <span class="hw-switch-thumb" />
+              </span>
             </div>
           </button>
         </div>
-      </div>
+      </section>
 
-      <div class="bg-surface p-4 md:p-8">
-        <div class="bg-surface-container-low p-6 md:p-8 grid gap-8 md:grid-cols-[1fr_18rem]">
-          <div class="space-y-3">
-            <span
-              class="font-body text-secondary text-[10px] font-bold uppercase tracking-[0.24em]"
-            >
-              READER_BEHAVIOR
-            </span>
-            <h2 class="font-display text-2xl font-black text-on-surface uppercase tracking-tighter">
-              Manga controls
-            </h2>
-            <p class="font-body text-on-surface-variant text-sm leading-6 max-w-xl">
-              Configure directional gestures for manga reading flows. This preference is saved to
-              your authenticated user profile.
-            </p>
-            <div
-              v-if="preferenceError"
-              class="inline-flex bg-secondary-container/10 px-3 py-2 font-body text-[10px] font-bold text-secondary-container uppercase tracking-widest"
-            >
-              {{ preferenceError }}
-            </div>
-          </div>
-
-          <div class="space-y-4">
-            <button
-              type="button"
-              class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 enabled:hover:border-outline/60 enabled:hover:bg-surface-container-highest enabled:active:translate-y-px disabled:opacity-45"
-              :class="
-                scrollReadingForManga ? 'border-l-primary-container' : 'border-l-outline-variant/50'
-              "
-              role="switch"
-              :aria-checked="scrollReadingForManga"
-              aria-label="Scroll reading for manga"
-              :disabled="isLoadingPreferences || isSavingPreference"
-              @click="toggleScrollReadingForManga"
-            >
-              <div class="flex h-full flex-col justify-between gap-8">
-                <div class="flex items-start justify-between gap-4">
-                  <div>
-                    <p
-                      class="font-body text-[10px] font-bold text-secondary uppercase tracking-widest"
-                    >
-                      READING_MODE
-                    </p>
-                    <p
-                      class="font-display mt-2 text-lg font-black text-on-surface uppercase tracking-tighter"
-                    >
-                      Scroll reading for manga
-                    </p>
-                  </div>
-
-                  <div
-                    class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
-                  >
-                    <div
-                      class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
-                      :class="
-                        scrollReadingForManga
-                          ? 'translate-x-6 bg-primary-container'
-                          : 'translate-x-0 bg-outline-variant/60'
-                      "
-                    ></div>
-                  </div>
-                </div>
-
-                <div class="flex items-end justify-between gap-4">
-                  <span
-                    class="font-body text-[10px] text-on-surface-variant uppercase tracking-widest"
-                  >
-                    {{
-                      isLoadingPreferences
-                        ? 'LOADING'
-                        : isSavingPreference
-                          ? 'SYNCING'
-                          : scrollReadingForManga
-                            ? 'SCROLL'
-                            : 'SWIPE'
-                    }}
-                  </span>
-                  <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
-                    {{ scrollReadingForManga ? 'vertical_align_bottom' : 'swipe' }}
-                  </span>
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              class="sharp-focus w-full border border-outline-variant/35 border-l-2 bg-surface-container-high p-6 text-left transition-[background-color,border-color,transform] duration-150 enabled:hover:border-outline/60 enabled:hover:bg-surface-container-highest enabled:active:translate-y-px disabled:opacity-45"
-              :class="
-                rightToLeftSwipeForManga && !scrollReadingForManga
-                  ? 'border-l-primary-container'
-                  : 'border-l-outline-variant/50'
-              "
-              role="switch"
-              :aria-checked="rightToLeftSwipeForManga"
-              aria-label="Right to left swipe for manga"
-              :disabled="scrollReadingForManga || isLoadingPreferences || isSavingPreference"
-              @click="toggleRightToLeftSwipeForManga"
-            >
-              <div class="flex h-full flex-col justify-between gap-8">
-                <div class="flex items-start justify-between gap-4">
-                  <div>
-                    <p
-                      class="font-body text-[10px] font-bold text-secondary uppercase tracking-widest"
-                    >
-                      SWIPE_DIRECTION
-                    </p>
-                    <p
-                      class="font-display mt-2 text-lg font-black text-on-surface uppercase tracking-tighter"
-                    >
-                      Right to left swipe for manga
-                    </p>
-                  </div>
-
-                  <div
-                    class="relative h-7 w-13 shrink-0 border border-outline-variant/45 bg-surface-container-lowest p-0.5"
-                  >
-                    <div
-                      class="h-5.5 w-5.5 transition-[transform,background-color] duration-150 ease-out"
-                      :class="
-                        rightToLeftSwipeForManga
-                          ? 'translate-x-6 bg-primary-container'
-                          : 'translate-x-0 bg-outline-variant/60'
-                      "
-                    ></div>
-                  </div>
-                </div>
-
-                <div class="flex items-end justify-between gap-4">
-                  <span
-                    class="font-body text-[10px] text-on-surface-variant uppercase tracking-widest"
-                  >
-                    {{
-                      isLoadingPreferences
-                        ? 'LOADING'
-                        : isSavingPreference
-                          ? 'SYNCING'
-                          : rightToLeftSwipeForManga
-                            ? 'ENABLED'
-                            : 'DISABLED'
-                    }}
-                  </span>
-                  <span class="material-symbols-outlined text-primary-container" aria-hidden="true">
-                    {{ rightToLeftSwipeForManga ? 'swipe_left' : 'swipe' }}
-                  </span>
-                </div>
-              </div>
-            </button>
-          </div>
-        </div>
-      </div>
-
+      <!-- Connected Devices -->
       <section
         v-if="!auth.user?.lan"
         id="pc-library"
         ref="pcLibrary"
-        class="bg-surface p-4 md:p-8"
+        class="space-y-4"
+        aria-labelledby="devices-heading"
       >
-        <div class="space-y-8 bg-surface-container-low p-6 md:p-8">
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="space-y-3">
-              <span
-                class="font-body text-secondary text-[10px] font-bold uppercase tracking-[0.24em]"
-              >
-                DEVICE_SYNC
-              </span>
-              <h2
-                class="font-display text-2xl font-black text-on-surface uppercase tracking-tighter"
-              >
-                Connected devices
-              </h2>
-              <p class="font-body text-on-surface-variant text-sm leading-6 max-w-2xl">
-                Share local manga folders from your devices through
-                <span class="border border-outline-variant/35 bg-surface-container-high px-1.5 py-0.5 font-mono text-xs text-on-surface">{{
-                  originHost
-                }}</span
-                >. Files stay on each device and stream while it’s online.
-              </p>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <div
-                class="flex items-center gap-2.5 border border-outline-variant/35 bg-surface-container-high px-3.5 py-2"
-              >
-                <span
-                  class="h-2 w-2 shrink-0"
-                  :class="
-                    onlineCount > 0
-                      ? 'bg-primary-container shadow-[0_0_8px_var(--color-primary-container)]'
-                      : 'bg-outline-variant/60'
-                  "
-                  aria-hidden="true"
-                />
-                <span class="font-mono text-[11px] font-bold uppercase tracking-widest text-on-surface tabular-nums">
-                  {{ onlineCount }} / {{ devices.length }} ONLINE
-                </span>
-              </div>
-              <button
-                type="button"
-                class="btn-icon h-9 w-9"
-                aria-label="Refresh connected devices"
-                :disabled="devicesLoading"
-                @click="loadDevices"
-              >
-                <RefreshCw
-                  class="h-4 w-4"
-                  :class="devicesLoading ? 'animate-spin text-primary' : ''"
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="devices-heading" class="section-stamp text-fg">Connected Devices</h2>
+            <p class="mt-1 text-xs text-fg-muted">
+              Stream local CBZ folders through
+              <span class="font-mono font-semibold text-fg">{{ originHost }}</span> without re-uploading.
+            </p>
           </div>
 
-          <p
-            v-if="devicesError"
-            role="alert"
-            class="border-l-4 border-error bg-error-container px-4 py-3 text-sm text-on-error-container"
-          >
-            {{ devicesError }}
-          </p>
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center gap-1.5 rounded-[2px] border border-line-strong bg-surface px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-fg tabular-nums">
+              <span
+                class="h-2 w-2 rounded-full"
+                :class="onlineCount > 0 ? 'led-online' : 'bg-fg-subtle'"
+                aria-hidden="true"
+              />
+              {{ onlineCount }}/{{ devices.length }} ONLINE
+            </span>
+            <button
+              type="button"
+              class="btn-icon h-8 w-8"
+              aria-label="Refresh connected devices"
+              :disabled="devicesLoading"
+              @click="loadDevices"
+            >
+              <RefreshCw
+                class="h-3.5 w-3.5"
+                :class="devicesLoading ? 'animate-spin text-accent' : ''"
+                :stroke-width="2"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        </div>
 
-          <div v-if="devices.length > 0" class="space-y-3">
-            <p class="font-body text-[10px] font-bold uppercase tracking-[0.2em] text-secondary">
-              REGISTERED_DEVICES
-            </p>
-            <div class="grid gap-3 md:grid-cols-2">
-              <article
-                v-for="device in devices"
-                :key="device.id"
-                class="flex flex-col justify-between gap-4 border border-outline-variant/35 border-l-2 bg-surface-container-high p-5 transition-colors"
-                :class="
-                  device.online ? 'border-l-primary-container' : 'border-l-outline-variant/50'
-                "
-              >
-                <div class="flex items-start justify-between gap-3">
-                  <div class="min-w-0 flex-1 space-y-2">
-                    <div class="flex items-center gap-2">
-                      <span
-                        class="h-2 w-2 shrink-0"
-                        :class="
-                          device.online
-                            ? 'bg-primary-container shadow-[0_0_8px_var(--color-primary-container)]'
-                            : 'bg-outline-variant/60'
-                        "
-                        aria-hidden="true"
-                      />
-                      <span
-                        class="font-mono text-[10px] font-bold uppercase tracking-widest"
-                        :class="device.online ? 'text-primary' : 'text-on-surface-variant'"
-                      >
-                        {{ device.online ? 'ONLINE · SERVING' : 'OFFLINE' }}
-                      </span>
-                    </div>
+        <p
+          v-if="devicesError"
+          role="alert"
+          class="rounded-[2px] border border-danger bg-danger-soft px-3.5 py-2.5 font-mono text-xs text-danger"
+        >
+          {{ devicesError }}
+        </p>
 
-                    <form
-                      v-if="renamingDeviceId === device.id"
-                      class="flex flex-wrap items-center gap-2"
-                      @submit.prevent="submitRenameDevice(device.id)"
-                    >
-                      <input
-                        v-model="renamingDeviceName"
-                        maxlength="80"
-                        required
-                        aria-label="New device name"
-                        class="sharp-focus min-w-0 flex-1 border border-outline-variant/45 bg-surface-container-lowest px-2.5 py-1.5 text-sm font-bold text-on-surface"
-                        @keydown.escape="renamingDeviceId = null"
-                      />
-                      <button
-                        type="submit"
-                        class="btn-primary px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-                        :disabled="deviceBusy"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-ghost px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-                        @click="renamingDeviceId = null"
-                      >
-                        Cancel
-                      </button>
-                    </form>
-                    <h3
-                      v-else
-                      class="font-display truncate text-lg font-black uppercase tracking-tight text-on-surface"
-                      :title="device.name"
-                    >
+        <!-- Registered Devices List -->
+        <div v-if="devices.length > 0" class="press-card divide-y divide-line">
+          <article v-for="device in devices" :key="device.id" class="space-y-3 px-5 py-4">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <form
+                  v-if="renamingDeviceId === device.id"
+                  class="flex flex-wrap items-center gap-2"
+                  @submit.prevent="submitRenameDevice(device.id)"
+                >
+                  <input
+                    v-model="renamingDeviceName"
+                    maxlength="80"
+                    required
+                    aria-label="New device name"
+                    class="input-field max-w-xs py-1.5 font-mono text-sm"
+                    @keydown.escape="renamingDeviceId = null"
+                  />
+                  <button type="submit" class="btn-primary py-1.5 text-xs" :disabled="deviceBusy">
+                    Save
+                  </button>
+                  <button type="button" class="btn-ghost py-1.5 text-xs" @click="renamingDeviceId = null">
+                    Cancel
+                  </button>
+                </form>
+
+                <template v-else>
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="h-2 w-2 shrink-0 rounded-full"
+                      :class="device.online ? 'led-online' : 'bg-fg-subtle'"
+                      aria-hidden="true"
+                    />
+                    <h3 class="truncate font-display text-sm font-bold uppercase text-fg" :title="device.name">
                       {{ device.name }}
                     </h3>
                   </div>
-
-                  <div class="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      class="btn-icon h-8 w-8"
-                      :aria-label="`Rename ${device.name}`"
-                      :disabled="deviceBusy"
-                      @click="startRenameDevice(device)"
-                    >
-                      <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-icon h-8 w-8 hover:text-error"
-                      :aria-label="`Remove ${device.name}`"
-                      :disabled="deviceBusy"
-                      @click="requestRemoveDevice(device)"
-                    >
-                      <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  v-if="confirmingDeleteId === device.id"
-                  class="flex flex-wrap items-center justify-between gap-2 border border-error/40 bg-error-container/25 px-3 py-2.5"
-                >
-                  <span class="text-xs font-medium text-on-surface">
-                    Remove device &amp; revoke token?
-                  </span>
-                  <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      class="btn-danger px-3 py-1 text-[10px] font-bold uppercase tracking-wider"
-                      :disabled="deviceBusy"
-                      @click="confirmRemoveDevice(device)"
-                    >
-                      Remove
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-ghost px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider"
-                      @click="confirmingDeleteId = null"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  class="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/20 pt-3 font-mono text-[11px] text-on-surface-variant"
-                >
-                  <span class="font-bold text-on-surface tabular-nums">
+                  <p class="mt-1 font-mono text-[11px] text-fg-muted tabular-nums">
                     {{ device.chapterCount.toLocaleString() }}
                     {{ device.chapterCount === 1 ? 'CHAPTER' : 'CHAPTERS' }}
-                  </span>
-                  <span>
+                    ·
                     {{
-                      device.online
-                        ? 'Live tunnel active'
-                        : `Last seen ${formatLastSeen(device.lastSeenAt)}`
+                      device.online ? 'LIVE TUNNEL' : `LAST SEEN ${formatLastSeen(device.lastSeenAt)}`
                     }}
-                  </span>
-                </div>
-              </article>
-            </div>
-          </div>
-
-          <div
-            v-else-if="!devicesLoading"
-            class="flex flex-wrap items-center justify-between gap-4 border border-dashed border-outline-variant/45 bg-surface-container p-6"
-          >
-            <div class="flex items-center gap-4">
-              <Laptop class="h-6 w-6 shrink-0 text-primary" aria-hidden="true" />
-              <div>
-                <p class="font-display text-sm font-black uppercase tracking-tight text-on-surface">
-                  No devices connected yet
-                </p>
-                <p class="mt-0.5 text-xs text-on-surface-variant">
-                  Hook up a device below to read its manga folders from anywhere.
-                </p>
+                  </p>
+                </template>
               </div>
-            </div>
-          </div>
 
-          <div class="grid gap-4 lg:grid-cols-2">
-            <div
-              class="flex flex-col justify-between gap-5 border border-outline-variant/35 bg-surface-container p-6"
-            >
-              <div class="space-y-2">
-                <p
-                  class="flex items-center gap-2 font-body text-[10px] font-bold uppercase tracking-[0.2em] text-secondary"
+              <div class="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  class="btn-icon h-8 w-8"
+                  :aria-label="`Rename ${device.name}`"
+                  :disabled="deviceBusy"
+                  @click="startRenameDevice(device)"
                 >
-                  <Laptop class="h-3.5 w-3.5" aria-hidden="true" />
-                  WINDOWS_COMPANION
-                </p>
-                <h3 class="font-display text-lg font-black uppercase tracking-tight text-on-surface">
-                  One-click Windows setup
-                </h3>
-                <p class="text-xs leading-5 text-on-surface-variant">
-                  Run the companion on the PC with your manga folder. On first use, download and
-                  launch it once to register the browser link, then click
-                  <strong class="text-on-surface">Connect this PC</strong>.
-                </p>
-              </div>
-              <div class="flex flex-wrap gap-2.5">
-                <a
-                  href="ohara-lan://setup"
-                  class="btn-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
-                  @click="openLANSetup"
+                  <Pencil class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon h-8 w-8 hover:text-danger"
+                  :aria-label="`Remove ${device.name}`"
+                  :disabled="deviceBusy"
+                  @click="requestRemoveDevice(device)"
                 >
-                  Connect this PC
-                </a>
-                <a
-                  href="/downloads/ohara-lan.exe"
-                  class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
-                >
-                  <Download class="h-3.5 w-3.5" aria-hidden="true" />
-                  Download for Windows
-                </a>
+                  <Trash2 class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+                </button>
               </div>
             </div>
 
             <div
-              class="flex flex-col justify-between gap-5 border border-outline-variant/35 bg-surface-container p-6"
+              v-if="confirmingDeleteId === device.id"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-danger bg-danger-soft px-3 py-2 text-xs"
             >
-              <div class="space-y-2">
-                <p
-                  class="flex items-center gap-2 font-body text-[10px] font-bold uppercase tracking-[0.2em] text-secondary"
+              <span class="font-mono text-fg">Remove device and revoke token?</span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="btn-danger px-2.5 py-1 text-[11px]"
+                  :disabled="deviceBusy"
+                  @click="confirmRemoveDevice(device)"
                 >
-                  <Terminal class="h-3.5 w-3.5" aria-hidden="true" />
-                  CLI_AND_HEADLESS
-                </p>
-                <h3 class="font-display text-lg font-black uppercase tracking-tight text-on-surface">
-                  Add device manually
-                </h3>
-                <p class="text-xs leading-5 text-on-surface-variant">
-                  Generate a device token for running
-                  <code class="font-mono text-on-surface">ohara sync</code> from a terminal on
-                  Linux, macOS, or Windows.
-                </p>
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  class="btn-ghost px-2 py-1 text-[11px]"
+                  @click="confirmingDeleteId = null"
+                >
+                  Cancel
+                </button>
               </div>
+            </div>
+          </article>
+        </div>
 
+        <div
+          v-else-if="!devicesLoading"
+          class="flex items-center gap-3 rounded-[2px] border border-dashed border-line-strong bg-surface px-5 py-5"
+        >
+          <Laptop class="h-5 w-5 shrink-0 text-accent" :stroke-width="2" aria-hidden="true" />
+          <div>
+            <p class="font-display text-sm font-bold uppercase text-fg">No devices connected</p>
+            <p class="text-xs text-fg-muted">Connect a PC below to stream local manga folders.</p>
+          </div>
+        </div>
+
+        <!-- Windows Companion Module -->
+        <div class="press-frame p-5">
+          <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div class="min-w-0">
+              <p class="section-stamp text-accent">Windows Companion</p>
+              <p class="mt-0.5 font-display text-base font-bold uppercase text-fg">One-click PC sync</p>
+              <p class="mt-1 text-xs leading-relaxed text-fg-muted">
+                On first use, download and launch the companion once, then click Connect this PC.
+              </p>
+            </div>
+            <div class="flex shrink-0 flex-wrap gap-2">
+              <a href="ohara-lan://setup" class="btn-primary" @click="openLANSetup">
+                Connect this PC
+              </a>
+              <a href="/downloads/ohara-lan.exe" class="btn-secondary">
+                <Download class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+                <span>Download</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Newly Created Token Banner -->
+        <div v-if="createdDeviceToken" class="press-frame space-y-4 p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="section-stamp text-accent">New Token // Shown Once</p>
+              <p class="mt-0.5 font-display text-base font-bold uppercase text-fg">
+                CLI setup for “{{ createdDeviceName }}”
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn-icon h-8 w-8"
+              aria-label="Dismiss new device token"
+              @click="createdDeviceToken = ''"
+            >
+              <X class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <span class="section-stamp block">1. Save in .env</span>
+              <div class="flex gap-2">
+                <input
+                  :value="envSnippet"
+                  readonly
+                  spellcheck="false"
+                  class="input-field font-mono text-xs"
+                  @focus="($event.target as HTMLInputElement).select()"
+                />
+                <button
+                  type="button"
+                  class="btn-secondary shrink-0"
+                  @click="copyText(envSnippet, 'env')"
+                >
+                  <Check v-if="copiedField === 'env'" class="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ copiedField === 'env' ? 'Copied' : 'Copy' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <span class="section-stamp block">2. Start syncing</span>
+              <div class="flex gap-2">
+                <input
+                  :value="cliSnippet"
+                  readonly
+                  spellcheck="false"
+                  class="input-field font-mono text-xs"
+                  @focus="($event.target as HTMLInputElement).select()"
+                />
+                <button
+                  type="button"
+                  class="btn-secondary shrink-0"
+                  @click="copyText(cliSnippet, 'cmd')"
+                >
+                  <Check v-if="copiedField === 'cmd'" class="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ copiedField === 'cmd' ? 'Copied' : 'Copy' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Manual CLI & Legacy LAN Token -->
+        <div class="press-card divide-y divide-line">
+          <details class="group">
+            <summary
+              class="flex list-none items-center justify-between gap-3 px-5 py-4 font-mono text-xs font-bold uppercase tracking-wider text-fg transition-colors hover:bg-elevated/50"
+            >
+              <span class="flex items-center gap-2.5">
+                <Terminal class="h-4 w-4 text-accent" :stroke-width="2" aria-hidden="true" />
+                <span>Add device manually (CLI)</span>
+              </span>
+              <ChevronDown
+                class="h-4 w-4 text-fg-subtle transition-transform group-open:rotate-180"
+                :stroke-width="2"
+                aria-hidden="true"
+              />
+            </summary>
+            <div class="space-y-3 border-t border-line px-5 py-4">
+              <p class="text-xs text-fg-muted">
+                Generate a token for running <code class="font-mono text-fg">ohara sync</code> on
+                Linux, macOS, or headless servers.
+              </p>
               <form class="flex flex-wrap gap-2" @submit.prevent="addManualDevice">
                 <input
                   v-model="newDeviceName"
@@ -756,112 +607,37 @@ async function toggleScrollReadingForManga() {
                   required
                   aria-label="Device name"
                   placeholder="Device name"
-                  class="sharp-focus min-w-40 flex-1 border border-outline-variant/35 bg-surface-container-lowest px-3 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60"
+                  class="input-field min-w-44 flex-1 font-mono"
                 />
-                <button
-                  type="submit"
-                  :disabled="deviceBusy"
-                  class="btn-secondary px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
-                >
-                  <Plus class="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  Create token
+                <button type="submit" :disabled="deviceBusy" class="btn-secondary shrink-0">
+                  <Plus class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+                  <span>Create token</span>
                 </button>
               </form>
             </div>
-          </div>
+          </details>
 
-          <div
-            v-if="createdDeviceToken"
-            class="space-y-4 border border-outline-variant/45 border-l-4 border-l-primary-container bg-surface-container-lowest p-5"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <p class="font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
-                  NEW_DEVICE_TOKEN · SHOWN_ONCE
-                </p>
-                <p class="mt-1 text-sm font-bold text-on-surface">
-                  Setup instructions for “{{ createdDeviceName }}”
-                </p>
-              </div>
-              <button
-                type="button"
-                class="btn-icon h-8 w-8"
-                aria-label="Dismiss new device token"
-                @click="createdDeviceToken = ''"
-              >
-                <X class="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div class="grid gap-3 md:grid-cols-2">
-              <div class="space-y-1.5">
-                <span class="block font-mono text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  1. Save in .env
-                </span>
-                <div class="flex gap-1.5">
-                  <input
-                    :value="envSnippet"
-                    readonly
-                    spellcheck="false"
-                    class="sharp-focus min-w-0 flex-1 border border-outline-variant/35 bg-surface-container-low px-3 py-2 font-mono text-xs text-on-surface"
-                    @focus="($event.target as HTMLInputElement).select()"
-                  />
-                  <button
-                    type="button"
-                    class="btn-secondary shrink-0 px-3 text-[10px] font-bold uppercase tracking-wider"
-                    :class="copiedField === 'env' ? 'border-primary-container text-primary' : ''"
-                    @click="copyText(envSnippet, 'env')"
-                  >
-                    <Check v-if="copiedField === 'env'" class="h-3.5 w-3.5" aria-hidden="true" />
-                    <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                    {{ copiedField === 'env' ? 'Copied' : 'Copy' }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="space-y-1.5">
-                <span class="block font-mono text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  2. Start syncing
-                </span>
-                <div class="flex gap-1.5">
-                  <input
-                    :value="cliSnippet"
-                    readonly
-                    spellcheck="false"
-                    class="sharp-focus min-w-0 flex-1 border border-outline-variant/35 bg-surface-container-low px-3 py-2 font-mono text-xs text-on-surface"
-                    @focus="($event.target as HTMLInputElement).select()"
-                  />
-                  <button
-                    type="button"
-                    class="btn-secondary shrink-0 px-3 text-[10px] font-bold uppercase tracking-wider"
-                    :class="copiedField === 'cmd' ? 'border-primary-container text-primary' : ''"
-                    @click="copyText(cliSnippet, 'cmd')"
-                  >
-                    <Check v-if="copiedField === 'cmd'" class="h-3.5 w-3.5" aria-hidden="true" />
-                    <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                    {{ copiedField === 'cmd' ? 'Copied' : 'Copy' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <details class="border border-outline-variant/25 bg-surface-container/60 p-4 text-sm">
+          <details class="group">
             <summary
-              class="cursor-pointer font-mono text-[11px] font-bold uppercase tracking-widest text-on-surface-variant transition-colors hover:text-primary"
+              class="flex list-none items-center justify-between gap-3 px-5 py-4 font-mono text-xs font-bold uppercase tracking-wider text-fg transition-colors hover:bg-elevated/50"
             >
-              Legacy LAN-only reading sync token
+              <span>Legacy LAN-only sync token</span>
+              <ChevronDown
+                class="h-4 w-4 text-fg-subtle transition-transform group-open:rotate-180"
+                :stroke-width="2"
+                aria-hidden="true"
+              />
             </summary>
-            <div class="mt-4 space-y-3">
-              <p class="text-xs leading-5 text-on-surface-variant">
-                For standalone LAN setups that only sync reading progress and don’t stream chapters
-                through this server. Creating or revoking this token invalidates the previous one.
+            <div class="space-y-3 border-t border-line px-5 py-4">
+              <p class="text-xs leading-relaxed text-fg-muted">
+                For standalone LAN setups that only sync reading progress without streaming through
+                this server.
               </p>
-              <div class="flex flex-wrap gap-2.5">
+              <div class="flex flex-wrap gap-2">
                 <button
                   type="button"
                   :disabled="lanBusy"
-                  class="btn-secondary px-4 py-2 text-xs font-bold uppercase tracking-wider"
+                  class="btn-secondary"
                   @click="changeLANToken(false)"
                 >
                   Generate LAN token
@@ -869,70 +645,65 @@ async function toggleScrollReadingForManga() {
                 <button
                   type="button"
                   :disabled="lanBusy"
-                  class="btn-danger-outline px-4 py-2 text-xs font-bold uppercase tracking-wider"
+                  class="btn-danger-outline"
                   @click="changeLANToken(true)"
                 >
-                  Revoke LAN token
+                  Revoke token
                 </button>
               </div>
-              <p v-if="lanStatus" role="status" class="text-xs text-on-surface-variant">
-                {{ lanStatus }}
-              </p>
-              <div v-if="lanToken" class="flex gap-1.5">
+              <p v-if="lanStatus" role="status" class="font-mono text-xs text-fg-muted">{{ lanStatus }}</p>
+              <div v-if="lanToken" class="flex gap-2">
                 <input
                   :value="lanToken"
                   readonly
                   spellcheck="false"
-                  class="sharp-focus min-w-0 flex-1 border border-outline-variant/35 bg-surface-container-lowest px-3 py-2 font-mono text-xs text-on-surface"
+                  class="input-field font-mono text-xs"
                   @focus="($event.target as HTMLInputElement).select()"
                 />
                 <button
                   type="button"
-                  class="btn-secondary shrink-0 px-3 text-[10px] font-bold uppercase tracking-wider"
-                  :class="copiedField === 'lan' ? 'border-primary-container text-primary' : ''"
+                  class="btn-secondary shrink-0"
                   @click="copyText(lanToken, 'lan')"
                 >
-                  <Check v-if="copiedField === 'lan'" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <Check v-if="copiedField === 'lan'" class="h-3.5 w-3.5 text-success" aria-hidden="true" />
                   <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  {{ copiedField === 'lan' ? 'Copied' : 'Copy' }}
+                  <span>{{ copiedField === 'lan' ? 'Copied' : 'Copy' }}</span>
                 </button>
               </div>
             </div>
           </details>
         </div>
       </section>
-      <p v-else class="text-sm text-on-surface-variant">
+
+      <p v-else class="press-card p-5 text-sm text-fg-muted">
         To sync your reading progress to your Ohara account, turn on server sync in sharing setup.
       </p>
-    </section>
+    </div>
   </main>
+
   <dialog
     ref="lanDialog"
     aria-labelledby="lan-setup-title"
-    class="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto border border-outline-variant border-l-4 border-l-primary-container bg-surface p-0 text-on-surface shadow-xl backdrop:bg-background/80"
+    class="press-frame m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto p-0 text-fg backdrop:bg-black/70 backdrop:backdrop-blur-[2px]"
     @close="handleSetupDialogClose"
   >
-    <header
-      class="flex items-start justify-between gap-4 border-b border-outline-variant/40 bg-surface-container-low p-5"
-    >
+    <header class="flex items-center justify-between gap-4 border-b-2 border-line-strong px-5 py-4">
       <div>
-        <p class="mb-1 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-secondary">
-          DEVICE_SYNC
-        </p>
-        <h2 id="lan-setup-title" class="font-display text-2xl font-black uppercase tracking-tight">
+        <p class="section-stamp">Device Sync</p>
+        <h2 id="lan-setup-title" class="font-display text-base font-bold uppercase text-fg">
           Connect this device
         </h2>
       </div>
       <button
         type="button"
-        class="btn-icon h-9 w-9"
+        class="btn-icon h-8 w-8"
         aria-label="Close device setup"
         @click="lanDialog?.close()"
       >
-        <X class="h-4 w-4" aria-hidden="true" />
+        <X class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
       </button>
     </header>
-    <div class="space-y-4 p-5">
+    <div class="p-5">
       <LANSetupPanel
         v-if="lanDialogOpen"
         website
@@ -943,12 +714,3 @@ async function toggleScrollReadingForManga() {
     </div>
   </dialog>
 </template>
-
-<style scoped>
-.font-display {
-  font-family: 'Space Grotesk', sans-serif;
-}
-.font-body {
-  font-family: 'Space Grotesk', sans-serif;
-}
-</style>

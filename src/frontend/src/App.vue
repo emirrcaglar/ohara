@@ -1,20 +1,36 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import BottomNav from './components/BottomNav.vue'
 import Sidebar from './components/Sidebar.vue'
 import TopBar from './components/TopBar.vue'
+import UserModal from './components/UserModal.vue'
 import { useAuthStore } from './stores/auth'
+import { useDeviceStore } from './stores/devices'
 import { useUploadStore } from './stores/upload'
 
 const authStore = useAuthStore()
 const uploadStore = useUploadStore()
+const deviceStore = useDeviceStore()
+const route = useRoute()
+
+const showAccountModal = ref(false)
+const isReaderRoute = computed(() => route.path === '/reader')
+const isFullscreen = computed(() => Boolean(route.meta.fullscreen) || isReaderRoute.value)
+
 watch(
   () => (authStore.user?.lan ? null : (authStore.user?.id ?? null)),
-  (id) => uploadStore.initialize(id),
+  (id) => {
+    uploadStore.initialize(id)
+    if (id !== null) {
+      if (!deviceStore.hasLoaded) {
+        void deviceStore.fetchDevices(true).catch(() => {})
+      }
+      deviceStore.connectEvents()
+    }
+  },
   { immediate: true },
 )
-const sidebarOpen = ref(false)
-const route = useRoute()
 
 const VIEWPORT_LOCKED =
   'width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no'
@@ -32,48 +48,29 @@ watch(
 </script>
 
 <template>
-  <div
-    class="min-h-dvh bg-background text-on-surface font-sans selection:bg-primary-container selection:text-on-primary-container"
-  >
-    <div class="digital-grain"></div>
+  <div class="min-h-dvh bg-canvas text-fg font-sans selection:bg-accent selection:text-accent-fg">
+    <div v-if="authStore.isInitializing || route.matched.length === 0" class="min-h-dvh bg-canvas" />
 
-    <template v-if="route.meta.fullscreen">
-      <RouterView />
+    <template v-else-if="isFullscreen">
+      <RouterView :key="isReaderRoute ? String(route.query.manga) : undefined" />
     </template>
 
     <template v-else>
-      <div
-        v-if="sidebarOpen"
-        class="md:hidden fixed inset-0 bg-black/50 z-30"
-        @click="sidebarOpen = false"
-      ></div>
+      <div class="flex h-dvh w-full overflow-hidden">
+        <Sidebar @open-account="showAccountModal = true" />
 
-      <Sidebar :open="sidebarOpen" @close="sidebarOpen = false" />
+        <div class="dot-canvas flex min-w-0 flex-1 flex-col">
+          <TopBar @open-account="showAccountModal = true" />
 
-      <main class="md:ml-64 flex h-dvh flex-col bg-surface">
-        <TopBar @toggleSidebar="sidebarOpen = !sidebarOpen" />
+          <div class="flex min-h-0 flex-1 flex-col overflow-clip">
+            <RouterView />
+          </div>
 
-        <div class="flex-1 min-h-0 flex flex-col overflow-clip">
-          <RouterView :key="route.path === '/reader' ? String(route.query.manga) : undefined" />
+          <BottomNav />
         </div>
-      </main>
+      </div>
+
+      <UserModal :open="showAccountModal" @close="showAccountModal = false" />
     </template>
   </div>
 </template>
-
-<style>
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-::-webkit-scrollbar-track {
-  background: var(--color-surface-dim);
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-outline-variant);
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-primary-container);
-}
-</style>
