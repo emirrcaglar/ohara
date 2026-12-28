@@ -92,7 +92,7 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 
 	hub := devicesync.NewHub()
 	mangaHandler := &handler.MangaHandler{DB: database, Log: log, Covers: covers.New(dataDir), Hub: hub}
-	deviceHandler := &handler.DeviceHandler{DB: database, Hub: hub, Log: log}
+	deviceHandler := &handler.DeviceHandler{DB: database, Hub: hub, Log: log, DataDir: dataDir, Pairs: handler.NewDevicePairStore()}
 	logHandler := &handler.LogHandler{Logger: log}
 	authHandler := &handler.AuthHandler{DB: database, Log: log}
 	adminHandler := &handler.AdminHandler{DB: database, Log: log}
@@ -119,6 +119,14 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("DELETE /api/devices/{id}", WithAuth(database, log, deviceHandler.HandleDelete))
 	mux.HandleFunc("GET /api/devices/events", WithAuth(database, log, deviceHandler.HandleEvents))
 	mux.HandleFunc("GET /api/devices/connect", deviceHandler.HandleConnect)
+	mux.HandleFunc("POST /api/devices/pair", deviceHandler.HandlePairStart)
+	mux.HandleFunc("GET /api/devices/pair/{code}", deviceHandler.HandlePairPoll)
+	mux.HandleFunc("GET /api/devices/pair/{code}/info", WithAuth(database, log, deviceHandler.HandlePairInfo))
+	mux.HandleFunc("POST /api/devices/pair/{code}/approve", WithAuth(database, log, deviceHandler.HandlePairApprove))
+	mux.HandleFunc("POST /api/devices/pair/{code}/deny", WithAuth(database, log, deviceHandler.HandlePairDeny))
+	mux.HandleFunc("GET /api/companion/latest", deviceHandler.HandleCompanionLatest)
+	mux.HandleFunc("GET /downloads/ohara-companion.exe", deviceHandler.HandleCompanionDownload)
+	mux.HandleFunc("GET /downloads/ohara-lan.exe", deviceHandler.HandleCompanionDownload)
 
 	mux.HandleFunc("POST /api/auth/register", authHandler.HandleRegister)
 	mux.HandleFunc("PUT /api/auth/password", WithAuth(database, log, authHandler.HandleUpdatePassword))

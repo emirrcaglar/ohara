@@ -38,3 +38,29 @@ export function deleteDevice(id: number): Promise<void> {
     method: 'DELETE',
   })
 }
+
+export interface PairingInfo {
+  code: string
+  name: string
+  status: 'pending' | 'approved'
+}
+
+export function fetchPairingInfo(code: string): Promise<PairingInfo> {
+  return fetchJson<PairingInfo>(`${API_BASE}/devices/pair/${encodeURIComponent(code)}/info`)
+}
+
+export function approvePairing(code: string, name?: string): Promise<{ device: DeviceInfo }> {
+  return fetchJson<{ device: DeviceInfo }>(
+    `${API_BASE}/devices/pair/${encodeURIComponent(code)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ name: name ?? '' }),
+    },
+  )
+}
+
+export function denyPairing(code: string): Promise<void> {
+  return fetchJson<void>(`${API_BASE}/devices/pair/${encodeURIComponent(code)}/deny`, {
+    method: 'POST',
+  })
+}

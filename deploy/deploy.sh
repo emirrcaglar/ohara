@@ -102,26 +102,19 @@ if [[ ! -x "src/frontend/node_modules/.bin/vite" ]]; then
 	npm --prefix src/frontend install
 fi
 npm --prefix src/frontend run build:embed
+npm --prefix src/frontend run build:companion
 
 mkdir -p dist
 cd src/backend
-echo "Building Windows LAN companion..."
-COMPANION_FLAGS="-H=windowsgui -X main.defaultMode=lan-setup"
-if [[ -n "$PUBLIC_ORIGIN" ]]; then
-	COMPANION_FLAGS+=" -X main.lanSetupServer=$PUBLIC_ORIGIN"
-fi
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "$COMPANION_FLAGS" -o ../../dist/ohara-lan.exe ./cmd
-mkdir -p ui/dist/downloads
-BUNDLED_COMPANION="$REPO_ROOT/src/backend/ui/dist/downloads/ohara-lan.exe"
-cp ../../dist/ohara-lan.exe "$BUNDLED_COMPANION"
-GOOS=linux GOARCH=amd64 go build -o "../../dist/$BINARY_NAME" ./cmd
-rm -f "$BUNDLED_COMPANION"
-BUNDLED_COMPANION=""
+echo "Building Windows Desktop Companion (Wails v2)..."
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags desktop,production -ldflags "-s -w -H=windowsgui" -o ../../dist/ohara-companion.exe ./cmd/companion
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w" -o "../../dist/$BINARY_NAME" ./cmd
 cd ../..
 
-echo "Step 1/3: Uploading binary to temporary storage..."
+echo "Step 1/3: Uploading binaries to temporary storage..."
 # We upload to /tmp because the non-root users always have permission there.
 run_scp "./dist/$BINARY_NAME" "$SERVER:/tmp/$BINARY_NAME.tmp"
+run_scp "./dist/ohara-companion.exe" "$SERVER:/tmp/ohara-companion.exe.tmp"
 
 echo "Step 2/3: Generating and uploading service file..."
 SERVICE_FILE_TMP="/tmp/$SERVICE_NAME.service"
@@ -167,14 +160,16 @@ cat <<EOF > "$INSTALL_SCRIPT_TMP"
 set -euo pipefail
 trap 'rm -f "$REMOTE_INSTALL_TMP"' EXIT
 echo "Finalizing deployment as root..."
-mkdir -p $REMOTE_DIR_Q
+mkdir -p $REMOTE_DIR_Q $REMOTE_DIR_Q/downloads
 mkdir -p $DATA_DIR_Q $CONFIG_DIR_Q
 mv $SERVICE_REMOTE_TMP_Q $SERVICE_REMOTE_PATH_Q
 systemctl daemon-reload
 systemctl enable $SERVICE_NAME_Q
 systemctl stop $SERVICE_NAME_Q || true
 mv $BINARY_REMOTE_TMP_Q $BINARY_REMOTE_PATH_Q
+mv /tmp/ohara-companion.exe.tmp $REMOTE_DIR_Q/downloads/ohara-companion.exe
 chmod +x $BINARY_REMOTE_PATH_Q
+chmod 644 $REMOTE_DIR_Q/downloads/ohara-companion.exe
 chown -R $SERVICE_USER_Q:$SERVICE_USER_Q $REMOTE_DIR_Q $DATA_DIR_Q $CONFIG_DIR_Q
 systemctl reset-failed $SERVICE_NAME_Q || true
 systemctl start $SERVICE_NAME_Q

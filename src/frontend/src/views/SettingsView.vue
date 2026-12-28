@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { usePreferencesStore } from '../stores/preferences'
@@ -7,7 +7,13 @@ import { useAuthStore } from '../stores/auth'
 import { useDeviceStore } from '../stores/devices'
 import { useTheme } from '../composables/useTheme'
 import { createLANToken, revokeLANToken } from '../api/lan'
-import type { DeviceInfo } from '../api/devices'
+import {
+  approvePairing,
+  denyPairing,
+  fetchPairingInfo,
+  type DeviceInfo,
+  type PairingInfo,
+} from '../api/devices'
 import LANSetupPanel from '../components/LANSetupPanel.vue'
 import {
   Check,
@@ -57,6 +63,68 @@ const confirmingDeleteId = ref<number | null>(null)
 const copiedField = ref<'env' | 'cmd' | 'lan' | null>(null)
 const originURL = window.location.origin
 const originHost = window.location.host
+
+const pairCodeInput = ref('')
+const showManualPair = ref(false)
+const pendingPair = ref<PairingInfo | null>(null)
+const pairDeviceName = ref('')
+const pairBusy = ref(false)
+const pairError = ref('')
+const pairSuccess = ref('')
+
+async function lookupPairCode(rawCode: string) {
+  const code = rawCode.trim()
+  if (!code) return
+  pairBusy.value = true
+  pairError.value = ''
+  pairSuccess.value = ''
+  try {
+    const info = await fetchPairingInfo(code)
+    pendingPair.value = info
+    pairDeviceName.value = info.name
+    showManualPair.value = false
+    pcLibrary.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  } catch {
+    pendingPair.value = null
+    pairError.value = `Pairing code “${code}” is invalid or expired. Start pairing again in Ohara Companion.`
+  } finally {
+    pairBusy.value = false
+  }
+}
+
+async function handleApprovePair() {
+  if (!pendingPair.value || pairBusy.value) return
+  pairBusy.value = true
+  pairError.value = ''
+  try {
+    const { device } = await approvePairing(pendingPair.value.code, pairDeviceName.value.trim())
+    pendingPair.value = null
+    pairCodeInput.value = ''
+    pairSuccess.value = `Paired “${device.name}”. It will connect automatically in a few seconds.`
+    await loadDevices()
+    if (route.query.pair) {
+      void router.replace({ path: '/settings', hash: '#pc-library' })
+    }
+  } catch (err) {
+    pairError.value = err instanceof Error ? err.message : 'Could not approve pairing.'
+  } finally {
+    pairBusy.value = false
+  }
+}
+
+async function handleDenyPair() {
+  if (!pendingPair.value || pairBusy.value) return
+  pairBusy.value = true
+  try {
+    await denyPairing(pendingPair.value.code)
+    pendingPair.value = null
+    if (route.query.pair) {
+      void router.replace({ path: '/settings', hash: '#pc-library' })
+    }
+  } finally {
+    pairBusy.value = false
+  }
+}
 
 const envSnippet = computed(() =>
   createdDeviceToken.value ? `OHARA_DEVICE_TOKEN=${createdDeviceToken.value}` : '',
@@ -199,7 +267,19 @@ onMounted(() => {
     void preferencesStore.loadPreferences()
   }
   void loadDevices()
+  if (typeof route.query.pair === 'string' && route.query.pair.trim() && !auth.user?.lan) {
+    void lookupPairCode(route.query.pair)
+  }
 })
+
+watch(
+  () => route.query.pair,
+  (code) => {
+    if (typeof code === 'string' && code.trim() && !auth.user?.lan) {
+      void lookupPairCode(code)
+    }
+  },
+)
 
 async function toggleRightToLeftSwipeForManga() {
   if (scrollReadingForManga.value || isLoadingPreferences.value || isSavingPreference.value) return
@@ -384,6 +464,66 @@ async function toggleScrollReadingForManga() {
           {{ devicesError }}
         </p>
 
+        <p
+          v-if="pairError"
+          role="alert"
+          class="rounded-[2px] border border-danger bg-danger-soft px-3.5 py-2.5 font-mono text-xs text-danger"
+        >
+          {{ pairError }}
+        </p>
+
+        <p
+          v-if="pairSuccess"
+          role="status"
+          class="rounded-[2px] border border-success/50 bg-success-soft px-3.5 py-2.5 font-mono text-xs text-success"
+        >
+          {{ pairSuccess }}
+        </p>
+
+        <!-- Active Device-Code Pairing Approval Card -->
+        <form
+          v-if="pendingPair"
+          class="press-frame space-y-4 border-l-4 border-l-accent p-5"
+          @submit.prevent="handleApprovePair"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p class="section-stamp text-accent">Pair Request // Verify Code</p>
+              <h3 class="mt-0.5 font-display text-lg font-bold uppercase text-fg">
+                Approve this PC?
+              </h3>
+            </div>
+            <span class="rounded-[2px] border border-line-strong bg-elevated px-3 py-1 font-mono text-sm font-bold tracking-widest text-accent">
+              {{ pendingPair.code }}
+            </span>
+          </div>
+
+          <p class="text-xs leading-relaxed text-fg-muted">
+            Confirm this code matches the one shown in Ohara Companion on your computer.
+          </p>
+
+          <div class="space-y-1.5">
+            <label for="pair-device-name" class="section-stamp block">Device name</label>
+            <input
+              id="pair-device-name"
+              v-model="pairDeviceName"
+              maxlength="80"
+              required
+              class="input-field max-w-sm font-mono text-sm"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" class="btn-primary" :disabled="pairBusy">
+              <Check class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
+              <span>{{ pairBusy ? 'Approving…' : 'Approve device' }}</span>
+            </button>
+            <button type="button" class="btn-ghost" :disabled="pairBusy" @click="handleDenyPair">
+              Deny
+            </button>
+          </div>
+        </form>
+
         <!-- Registered Devices List -->
         <div v-if="devices.length > 0" class="press-card divide-y divide-line">
           <article v-for="device in devices" :key="device.id" class="space-y-3 px-5 py-4">
@@ -492,25 +632,46 @@ async function toggleScrollReadingForManga() {
         </div>
 
         <!-- Windows Companion Module -->
-        <div class="press-frame p-5">
+        <div class="press-frame space-y-4 p-5">
           <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div class="min-w-0">
-              <p class="section-stamp text-accent">Windows Companion</p>
-              <p class="mt-0.5 font-display text-base font-bold uppercase text-fg">One-click PC sync</p>
+              <p class="section-stamp text-accent">Desktop Companion</p>
+              <p class="mt-0.5 font-display text-base font-bold uppercase text-fg">Ohara for Windows</p>
               <p class="mt-1 text-xs leading-relaxed text-fg-muted">
-                On first use, download and launch the companion once, then click Connect this PC.
+                Native system tray app with multi-folder streaming, live sync logs, and automatic updates.
               </p>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
-              <a href="ohara-lan://setup" class="btn-primary" @click="openLANSetup">
-                Connect this PC
+              <a href="/downloads/ohara-companion.exe" class="btn-primary">
+                <Download class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
+                <span>Download for Windows</span>
               </a>
-              <a href="/downloads/ohara-lan.exe" class="btn-secondary">
-                <Download class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-                <span>Download</span>
-              </a>
+              <button
+                type="button"
+                class="btn-secondary"
+                @click="showManualPair = !showManualPair"
+              >
+                <span>Enter code</span>
+              </button>
             </div>
           </div>
+
+          <form
+            v-if="showManualPair"
+            class="flex flex-wrap items-center gap-2 border-t border-line pt-4"
+            @submit.prevent="lookupPairCode(pairCodeInput)"
+          >
+            <input
+              v-model="pairCodeInput"
+              placeholder="XXXX-XXXX"
+              maxlength="12"
+              aria-label="Device pairing code"
+              class="input-field max-w-48 font-mono text-xs uppercase tracking-widest"
+            />
+            <button type="submit" class="btn-primary py-2 text-xs" :disabled="pairBusy || !pairCodeInput.trim()">
+              Verify code
+            </button>
+          </form>
         </div>
 
         <!-- Newly Created Token Banner -->

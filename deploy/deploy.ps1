@@ -3,7 +3,7 @@ param(
     [Parameter(Position = 0)]
     [string]$Server,
     [string]$PublicOrigin,
-    [string]$CompanionName = 'ohara-lan.exe',
+    [string]$CompanionName = 'ohara-companion.exe',
     [switch]$BuildOnly
 )
 
@@ -105,9 +105,12 @@ try {
         Invoke-Checked $npm @('--prefix', 'src/frontend', 'install')
     }
     Invoke-Checked $npm @('--prefix', 'src/frontend', 'run', 'build:embed')
+    Write-Host 'Building companion UI...'
+    Invoke-Checked $npm @('--prefix', 'src/frontend', 'run', 'build:companion')
 
     New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
     $binaryPath = Join-Path $repoRoot "dist/$($settings.DEPLOY_BINARY_NAME)"
+    $companion = Join-Path $repoRoot "dist/$CompanionName"
     $previousGoEnv = @{}
     foreach ($name in @('GOOS', 'GOARCH', 'CGO_ENABLED')) {
         $previousGoEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -116,22 +119,12 @@ try {
         $env:GOOS = 'windows'
         $env:GOARCH = 'amd64'
         $env:CGO_ENABLED = '0'
-        Write-Host 'Building Windows LAN companion...'
-        $companion = Join-Path $repoRoot "dist/$CompanionName"
-        $companionFlags = '-H=windowsgui -X main.defaultMode=lan-setup'
-        if ($PublicOrigin) { $companionFlags += " -X main.lanSetupServer=$PublicOrigin" }
-        Invoke-Checked $go @('-C', 'src/backend', 'build', '-ldflags', $companionFlags, '-o', $companion, './cmd')
-        $downloads = Join-Path $repoRoot 'src/backend/ui/dist/downloads'
-        New-Item -ItemType Directory -Path $downloads -Force | Out-Null
-        $bundledCompanion = Join-Path $downloads 'ohara-lan.exe'
-        Copy-Item -LiteralPath $companion -Destination $bundledCompanion
+        Write-Host 'Building Windows Desktop Companion (Wails v2)...'
+        Invoke-Checked $go @('-C', 'src/backend', 'build', '-tags', 'desktop,production', '-ldflags', '-s -w -H=windowsgui', '-o', $companion, './cmd/companion')
         $env:GOOS = 'linux'
         Write-Host 'Building Linux amd64 backend...'
-        Invoke-Checked $go @('-C', 'src/backend', 'build', '-o', $binaryPath, './cmd')
+        Invoke-Checked $go @('-C', 'src/backend', 'build', '-ldflags', '-s -w', '-o', $binaryPath, './cmd')
     } finally {
-        if (Get-Variable bundledCompanion -ErrorAction SilentlyContinue) {
-            Remove-Item -LiteralPath $bundledCompanion -ErrorAction SilentlyContinue
-        }
         foreach ($name in $previousGoEnv.Keys) {
             if ($null -eq $previousGoEnv[$name]) {
                 Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
@@ -141,7 +134,7 @@ try {
         }
     }
     if ($BuildOnly) {
-        Write-Host "Build complete: $binaryPath"
+        Write-Host "Build complete: $binaryPath & $companion"
         return
     }
 
@@ -180,7 +173,9 @@ try {
     $serviceFile = Join-Path $tempDir 'ohara.service'
     $installFile = Join-Path $tempDir 'install.sh'
     $stagedBinary = Join-Path $tempDir 'ohara.bin'
+    $stagedCompanion = Join-Path $tempDir 'ohara-companion.exe'
     Copy-Item -LiteralPath $binaryPath -Destination $stagedBinary
+    Copy-Item -LiteralPath $companion -Destination $stagedCompanion
     Write-UnixFile $serviceFile @"
 [Unit]
 Description=Ohara Backend Service
@@ -203,16 +198,17 @@ WantedBy=multi-user.target
 set -euo pipefail
 deploy_tmp='$remoteTemp'
 cleanup() {
-    rm -f -- "`$deploy_tmp/ohara.bin" "`$deploy_tmp/ohara.service" "`$deploy_tmp/install.sh"
+    rm -f -- "`$deploy_tmp/ohara.bin" "`$deploy_tmp/ohara-companion.exe" "`$deploy_tmp/ohara.service" "`$deploy_tmp/install.sh"
     rmdir -- "`$deploy_tmp"
 }
 trap cleanup EXIT
-mkdir -p '$remoteDir' '$dataDir' '$configDir'
+mkdir -p '$remoteDir' '$remoteDir/downloads' '$dataDir' '$configDir'
 install -m 644 -- "`$deploy_tmp/ohara.service" '/etc/systemd/system/$serviceName.service'
 systemctl daemon-reload
 systemctl enable '$serviceName'
 systemctl stop '$serviceName' || true
 install -m 755 -- "`$deploy_tmp/ohara.bin" '$remoteDir/$binaryName'
+install -m 644 -- "`$deploy_tmp/ohara-companion.exe" '$remoteDir/downloads/ohara-companion.exe'
 chown -R '${serviceUser}:${serviceGroup}' '$remoteDir' '$dataDir' '$configDir'
 systemctl reset-failed '$serviceName' || true
 systemctl start '$serviceName'
@@ -224,11 +220,9 @@ if ! systemctl is-active --quiet '$serviceName'; then
 fi
 "@
 
-    Write-Host 'Uploading binary and service files...'
-    Invoke-Checked $scp ($sshOptions + @($stagedBinary, $serviceFile, $installFile, "${Server}:${remoteTemp}/"))
+    Write-Host 'Uploading binary, companion, and service files...'
+    Invoke-Checked $scp ($sshOptions + @($stagedBinary, $stagedCompanion, $serviceFile, $installFile, "${Server}:${remoteTemp}/"))
     Write-Host 'Installing and restarting the service...'
-    # Base64 keeps native PowerShell pipe encoding from altering the password.
-    # Remove transport line endings before decoding, and never put it in a remote command.
     $encodedPassword = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($deployPassword + "`n"))
     $encodedPassword | & $ssh @sshOptions -T $Server "tr -d '\r\n' | base64 -d | sudo -S -p '' bash '$remoteTemp/install.sh'"
     if ($LASTEXITCODE -ne 0) { throw "SSH installation failed with exit code $LASTEXITCODE." }
@@ -244,7 +238,7 @@ fi
     $deployPassword = $null
     $encodedPassword = $null
     if ($tempDir -and (Test-Path -LiteralPath $tempDir)) {
-        foreach ($fileName in @('ohara.bin', 'ohara.service', 'install.sh', 'askpass.cmd')) {
+        foreach ($fileName in @('ohara.bin', 'ohara-companion.exe', 'ohara.service', 'install.sh', 'askpass.cmd')) {
             Remove-Item -LiteralPath (Join-Path $tempDir $fileName) -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $tempDir -ErrorAction SilentlyContinue

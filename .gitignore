@@ -36,6 +36,7 @@ lan-data/
 /src/backend/.storage
 src/backend/tmp/
 src/backend/ui/dist/
+src/backend/cmd/companion/ui/dist/
 
 test-results/
 playwright-report/

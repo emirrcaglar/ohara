@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ohara/src/internal/db"
@@ -14,9 +15,17 @@ import (
 )
 
 type DeviceHandler struct {
-	DB  *db.DB
-	Hub *devicesync.Hub
-	Log *logger.Logger
+	DB      *db.DB
+	Hub     *devicesync.Hub
+	Log     *logger.Logger
+	DataDir string
+	Pairs   *DevicePairStore
+
+	companionMu       sync.Mutex
+	companionHashPath string
+	companionHashSize int64
+	companionHashMod  time.Time
+	companionHash     string
 }
 
 type DeviceResponse struct {

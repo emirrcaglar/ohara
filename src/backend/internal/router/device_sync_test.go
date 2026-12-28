@@ -567,3 +567,136 @@ func TestDeviceChapterUploadToServerEndToEnd(t *testing.T) {
 		t.Fatalf("expected 503 Service Unavailable for offline device upload, got %d", res.StatusCode)
 	}
 }
+
+func TestDeviceCodePairingAndCompanionDownload(t *testing.T) {
+	vpsDir := t.TempDir()
+	vpsDB, err := db.Init(vpsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { vpsDB.Close() })
+
+	// Create a fake companion binary under dataDir/downloads to test download + trailer + SHA256.
+	downloadsDir := filepath.Join(vpsDir, "downloads")
+	if err := os.MkdirAll(downloadsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeExe := []byte("MZ-FAKE-COMPANION-BINARY")
+	if err := os.WriteFile(filepath.Join(downloadsDir, "ohara-companion.exe"), fakeExe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	admin, err := vpsDB.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, err := vpsDB.CreateSession(admin.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionCookie := &http.Cookie{Name: "session", Value: sessionToken}
+
+	previousMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = previousMux })
+
+	vps := httptest.NewServer(router.SetupRoutes(vpsDB, vpsDir, logger.New(50)))
+	t.Cleanup(vps.Close)
+
+	// 1. Companion starts pairing (unauthenticated).
+	startRes, err := vps.Client().Post(vps.URL+"/api/devices/pair", "application/json", bytes.NewReader([]byte(`{"name":"Gaming PC"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if startRes.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d", startRes.StatusCode)
+	}
+	var started struct {
+		Code       string `json:"code"`
+		PollSecret string `json:"pollSecret"`
+	}
+	if err := json.NewDecoder(startRes.Body).Decode(&started); err != nil {
+		t.Fatal(err)
+	}
+	startRes.Body.Close()
+
+	// 2. Poll returns pending before approval.
+	pollURL := fmt.Sprintf("%s/api/devices/pair/%s?secret=%s", vps.URL, started.Code, started.PollSecret)
+	pollRes, err := vps.Client().Get(pollURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pollOut struct {
+		Status string `json:"status"`
+		Token  string `json:"token"`
+	}
+	_ = json.NewDecoder(pollRes.Body).Decode(&pollOut)
+	pollRes.Body.Close()
+	if pollOut.Status != "pending" {
+		t.Fatalf("expected pending, got %q", pollOut.Status)
+	}
+
+	// 3. Authenticated user approves pairing.
+	approveReq, _ := http.NewRequest(http.MethodPost, vps.URL+"/api/devices/pair/"+started.Code+"/approve", bytes.NewReader([]byte(`{"name":"Desk Rig"}`)))
+	approveReq.AddCookie(sessionCookie)
+	approveReq.Header.Set("Content-Type", "application/json")
+	approveRes, err := vps.Client().Do(approveReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveRes.Body.Close()
+	if approveRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on approve, got %d", approveRes.StatusCode)
+	}
+
+	// 4. Poll delivers the one-time token, then disappears on replay.
+	pollRes, err = vps.Client().Get(pollURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(pollRes.Body).Decode(&pollOut)
+	pollRes.Body.Close()
+	if pollOut.Status != "approved" || len(pollOut.Token) != 64 {
+		t.Fatalf("expected approved + 64-hex token, got status=%q tokenLen=%d", pollOut.Status, len(pollOut.Token))
+	}
+	replayRes, _ := vps.Client().Get(pollURL)
+	replayRes.Body.Close()
+	if replayRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 on replayed poll, got %d", replayRes.StatusCode)
+	}
+
+	// 5. Companion download appends 256-byte origin trailer on normal download, raw bytes on ?raw=1.
+	dlRes, err := vps.Client().Get(vps.URL + "/downloads/ohara-companion.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlBytes, _ := io.ReadAll(dlRes.Body)
+	dlRes.Body.Close()
+	if len(dlBytes) != len(fakeExe)+256 || !bytes.Contains(dlBytes[len(fakeExe):], []byte("OHARA_ORIGIN_V1")) {
+		t.Fatalf("expected origin trailer appended to download, got len=%d", len(dlBytes))
+	}
+
+	rawRes, err := vps.Client().Get(vps.URL + "/downloads/ohara-companion.exe?raw=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBytes, _ := io.ReadAll(rawRes.Body)
+	rawRes.Body.Close()
+	if !bytes.Equal(rawBytes, fakeExe) {
+		t.Fatalf("expected raw download to match exact binary bytes")
+	}
+
+	latestRes, err := vps.Client().Get(vps.URL + "/api/companion/latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest struct {
+		SHA256 string `json:"sha256"`
+		Size   int64  `json:"size"`
+	}
+	_ = json.NewDecoder(latestRes.Body).Decode(&latest)
+	latestRes.Body.Close()
+	if latestRes.StatusCode != http.StatusOK || len(latest.SHA256) != 64 || latest.Size != int64(len(fakeExe)) {
+		t.Fatalf("unexpected /api/companion/latest: HTTP %d %+v", latestRes.StatusCode, latest)
+	}
+}
