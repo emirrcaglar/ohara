@@ -180,6 +180,58 @@ func (q *pageQueue) close() {
 	q.mu.Unlock()
 }
 
+type uploadQueue struct {
+	mu      sync.Mutex
+	cond    *sync.Cond
+	pending []ControlMessage
+	queued  map[string]struct{}
+	closed  bool
+}
+
+func newUploadQueue() *uploadQueue {
+	q := &uploadQueue{
+		queued: make(map[string]struct{}),
+	}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+func (q *uploadQueue) enqueue(req ControlMessage) {
+	q.mu.Lock()
+	if !q.closed {
+		if _, exists := q.queued[req.Fingerprint]; !exists {
+			q.queued[req.Fingerprint] = struct{}{}
+			q.pending = append(q.pending, req)
+			q.cond.Signal()
+		}
+	}
+	q.mu.Unlock()
+}
+
+func (q *uploadQueue) pop() (ControlMessage, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.pending) == 0 && !q.closed {
+		q.cond.Wait()
+	}
+	if q.closed && len(q.pending) == 0 {
+		return ControlMessage{}, false
+	}
+	req := q.pending[0]
+	q.pending = q.pending[1:]
+	delete(q.queued, req.Fingerprint)
+	return req, true
+}
+
+func (q *uploadQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.pending = nil
+	q.queued = make(map[string]struct{})
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
 func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+c.Token)
@@ -240,7 +292,7 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 					queue.clearCanceled(req.ReqID)
 					continue
 				}
-				c.handlePageRequest(ws, queue, req)
+				c.handleRequest(ws, queue, req)
 				queue.clearCanceled(req.ReqID)
 			}
 		}()
@@ -250,22 +302,25 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 		workers.Wait()
 	}()
 
-	uploadCh := make(chan ControlMessage, 128)
+	uploads := newUploadQueue()
 	var uploadWorker sync.WaitGroup
 	uploadWorker.Add(1)
 	go func() {
 		defer uploadWorker.Done()
 		for {
-			select {
-			case <-sessionCtx.Done():
+			req, ok := uploads.pop()
+			if !ok {
 				return
-			case req := <-uploadCh:
-				c.handleUploadRequest(sessionCtx, req)
 			}
+			if sessionCtx.Err() != nil {
+				return
+			}
+			c.handleUploadRequest(sessionCtx, req)
 		}
 	}()
 	defer func() {
 		cancelSession()
+		uploads.close()
 		uploadWorker.Wait()
 	}()
 
@@ -284,7 +339,7 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 			continue
 		}
 		switch msg.Type {
-		case "page_req":
+		case "page_req", "file_req":
 			queue.enqueue(msg)
 		case "page_cancel":
 			if msg.ReqID != "" {
@@ -292,10 +347,7 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 			}
 		case "upload_req":
 			if msg.Fingerprint != "" {
-				select {
-				case uploadCh <- msg:
-				default:
-				}
+				uploads.enqueue(msg)
 			}
 		}
 	}
@@ -310,6 +362,75 @@ func (c *Client) sendCatalog(ws *WSConn, chapters []db.DeviceCatalogEntry) error
 		return err
 	}
 	return ws.WriteText(payload)
+}
+
+func (c *Client) handleRequest(ws *WSConn, queue *pageQueue, req ControlMessage) {
+	if req.Type == "file_req" {
+		c.handleFileRequest(ws, queue, req)
+		return
+	}
+	c.handlePageRequest(ws, queue, req)
+}
+
+func (c *Client) handleFileRequest(ws *WSConn, queue *pageQueue, req ControlMessage) {
+	sendErr := func(status int, message string) {
+		if queue.isCanceled(req.ReqID) {
+			return
+		}
+		payload, _ := json.Marshal(ControlMessage{
+			Type:   "page_err",
+			ReqID:  req.ReqID,
+			Status: status,
+			Error:  message,
+		})
+		_ = ws.WriteText(payload)
+	}
+
+	file, info, filename, err := c.Library.OpenFileByFingerprint(req.Fingerprint)
+	if err != nil {
+		sendErr(http.StatusNotFound, "File not found on device")
+		return
+	}
+	defer file.Close()
+
+	totalSize := info.Size()
+	contentType := manga.ContentTypeForFormat(manga.FormatForPath(filename))
+	if req.Length == 0 {
+		if queue.isCanceled(req.ReqID) {
+			return
+		}
+		frame, err := encodeBinaryFile(req.ReqID, contentType, totalSize, 0, nil)
+		if err != nil {
+			sendErr(http.StatusInternalServerError, "Failed to encode file metadata")
+			return
+		}
+		_ = ws.WriteBinary(frame)
+		return
+	}
+
+	if req.Offset < 0 || req.Offset >= totalSize || req.Length < 0 {
+		sendErr(http.StatusRequestedRangeNotSatisfiable, "Range not satisfiable")
+		return
+	}
+	readLen := min(req.Length, int64(maxFileChunkBytes), totalSize-req.Offset)
+	data := make([]byte, readLen)
+	if readLen > 0 {
+		n, err := io.ReadFull(io.NewSectionReader(file, req.Offset, readLen), data)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			sendErr(http.StatusInternalServerError, "Failed to read file range")
+			return
+		}
+		data = data[:n]
+	}
+	if queue.isCanceled(req.ReqID) {
+		return
+	}
+	frame, err := encodeBinaryFile(req.ReqID, contentType, totalSize, req.Offset, data)
+	if err != nil {
+		sendErr(http.StatusInternalServerError, "Failed to encode file range")
+		return
+	}
+	_ = ws.WriteBinary(frame)
 }
 
 func (c *Client) handlePageRequest(ws *WSConn, queue *pageQueue, req ControlMessage) {
@@ -330,6 +451,40 @@ func (c *Client) handlePageRequest(ws *WSConn, queue *pageQueue, req ControlMess
 		sendErr(http.StatusBadRequest, "Invalid page number")
 		return
 	}
+
+	// Handle EPUB cover extraction on page 0 and reject page requests for PDFs cleanly.
+	if file, _, filename, openErr := c.Library.OpenFileByFingerprint(req.Fingerprint); openErr == nil {
+		format := manga.FormatForPath(filename)
+		if format == manga.FormatEPUB {
+			if req.Page != 0 {
+				file.Close()
+				sendErr(http.StatusNotFound, "Page not found")
+				return
+			}
+			data, contentType, err := manga.ExtractEPUBCoverFile(file)
+			if err != nil {
+				sendErr(http.StatusNotFound, "Cover not found")
+				return
+			}
+			if queue.isCanceled(req.ReqID) {
+				return
+			}
+			frame, err := encodeBinaryPage(req.ReqID, contentType, data)
+			if err != nil {
+				sendErr(http.StatusInternalServerError, "Failed to encode cover")
+				return
+			}
+			_ = ws.WriteBinary(frame)
+			return
+		}
+		if format == manga.FormatPDF {
+			file.Close()
+			sendErr(http.StatusNotFound, "Page not found")
+			return
+		}
+		file.Close()
+	}
+
 	archive, err := c.Library.OpenByFingerprint(req.Fingerprint)
 	if err != nil {
 		sendErr(http.StatusNotFound, "Chapter not found on device")
@@ -404,13 +559,17 @@ func (c *Client) handleUploadRequest(ctx context.Context, req ControlMessage) {
 		},
 	}
 
-	initBody, err := json.Marshal(map[string]any{
+	initPayload := map[string]any{
 		"filename":     filename,
 		"size":         info.Size(),
 		"lastModified": info.ModTime().UnixMilli(),
 		"profile":      "device:" + req.Fingerprint,
 		"folderId":     req.FolderID,
-	})
+	}
+	if req.UploadID != "" {
+		initPayload["uploadId"] = req.UploadID
+	}
+	initBody, err := json.Marshal(initPayload)
 	if err != nil {
 		return
 	}
@@ -454,28 +613,55 @@ func (c *Client) handleUploadRequest(ctx context.Context, req ControlMessage) {
 		}
 		offset := i * initData.ChunkSize
 		chunkLen := min(initData.ChunkSize, size-offset)
-		chunkReq, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodPut,
-			baseURL+"/api/uploads/"+initData.UploadID+"/chunk",
-			io.NewSectionReader(file, offset, chunkLen),
-		)
-		if err != nil {
-			return
-		}
-		chunkReq.ContentLength = chunkLen
-		chunkReq.Header.Set("Authorization", "Bearer "+c.Token)
-		chunkReq.Header.Set("Content-Type", "application/octet-stream")
-		chunkReq.Header.Set("X-Chunk-Index", strconv.FormatInt(i, 10))
-		chunkRes, err := httpClient.Do(chunkReq)
-		if err != nil {
-			if c.Log != nil {
-				c.Log.Warn("[device-sync] upload chunk failed file=%q chunk=%d: %v", filename, i, err)
+		var chunkErr error
+		chunkOK := false
+		for attempt := 0; attempt < 3; attempt++ {
+			if ctx.Err() != nil {
+				return
 			}
-			return
+			chunkReq, err := http.NewRequestWithContext(
+				ctx,
+				http.MethodPut,
+				baseURL+"/api/uploads/"+initData.UploadID+"/chunk",
+				io.NewSectionReader(file, offset, chunkLen),
+			)
+			if err != nil {
+				return
+			}
+			chunkReq.ContentLength = chunkLen
+			chunkReq.Header.Set("Authorization", "Bearer "+c.Token)
+			chunkReq.Header.Set("Content-Type", "application/octet-stream")
+			chunkReq.Header.Set("X-Chunk-Index", strconv.FormatInt(i, 10))
+			chunkRes, err := httpClient.Do(chunkReq)
+			if err != nil {
+				chunkErr = err
+			} else {
+				status := chunkRes.StatusCode
+				chunkRes.Body.Close()
+				if status == http.StatusOK {
+					chunkOK = true
+					break
+				}
+				if status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
+					return
+				}
+				chunkErr = fmt.Errorf("status %d", status)
+			}
+			if attempt < 2 {
+				backoff := time.Duration(attempt+1) * time.Second
+				timer := time.NewTimer(backoff)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
 		}
-		chunkRes.Body.Close()
-		if chunkRes.StatusCode != http.StatusOK {
+		if !chunkOK {
+			if c.Log != nil {
+				c.Log.Warn("[device-sync] upload chunk failed file=%q chunk=%d: %v", filename, i, chunkErr)
+			}
 			return
 		}
 	}

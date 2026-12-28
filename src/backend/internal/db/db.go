@@ -281,6 +281,12 @@ func migrate(conn *sql.DB, seedAdmin bool) (bool, error) {
 	if err := addColumnIfMissing(conn, "manga_progress", "hidden_from_home", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return false, err
 	}
+	if err := addColumnIfMissing(conn, "manga_progress", "location", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return false, err
+	}
+	if err := addColumnIfMissing(conn, "lan_history", "location", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return false, err
+	}
 
 	for _, column := range []struct{ name, definition string }{
 		{"series_title", "TEXT NOT NULL DEFAULT ''"},

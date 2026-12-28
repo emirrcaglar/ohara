@@ -3,12 +3,16 @@ package db
 import "database/sql"
 
 const (
+	UploadStatusQueued     = "queued"
 	UploadStatusActive     = "active"
 	UploadStatusPaused     = "paused"
 	UploadStatusAssembling = "assembling"
 	UploadStatusComplete   = "complete"
 	UploadStatusFailed     = "failed"
 	UploadStatusCancelled  = "cancelled"
+
+	supportedUploadExtSQL      = `(lower(filename) LIKE '%.cbz' OR lower(filename) LIKE '%.epub' OR lower(filename) LIKE '%.pdf')`
+	supportedUploadExtAliasSQL = `(lower(s.filename) LIKE '%.cbz' OR lower(s.filename) LIKE '%.epub' OR lower(s.filename) LIKE '%.pdf')`
 )
 
 type UploadSession struct {
@@ -35,12 +39,13 @@ type PendingUploadSession struct {
 }
 
 // UploadConflictPaths includes imported media and reserved names of unfinished
-// uploads. Completed session history is excluded so deleted media can be added again.
+// uploads. Completed, cancelled, and failed sessions are excluded so users can
+// retry with a new valid file or re-upload deleted media immediately.
 func (db *DB) UploadConflictPaths(excludeUploadID string) ([]string, error) {
 	rows, err := db.Query(`
-		SELECT path FROM manga
+		SELECT path FROM manga WHERE available = 1
 		UNION ALL SELECT filename FROM upload_sessions
-		WHERE id <> ? AND lower(substr(filename, -4)) = '.cbz' AND status IN ('active', 'paused', 'failed', 'assembling')
+		WHERE id <> ? AND `+supportedUploadExtSQL+` AND status IN ('queued', 'active', 'paused', 'assembling')
 	`, excludeUploadID)
 	if err != nil {
 		return nil, err
@@ -79,7 +84,8 @@ func (db *DB) FindResumableUploadSession(userID int64, filename string, size, la
 			AND last_modified = ?
 			AND profile = ?
 			AND (folder_id = ? OR (folder_id IS NULL AND ? IS NULL))
-			AND status IN ('active', 'paused', 'failed')
+			AND `+supportedUploadExtSQL+`
+			AND status IN ('active', 'paused', 'failed', 'assembling')
 		ORDER BY updated_at DESC
 		LIMIT 1
 	`, userID, filename, size, lastModified, profile, folderID, folderID)
@@ -91,9 +97,51 @@ func (db *DB) GetUploadSession(id string, userID int64) (*UploadSession, error) 
 		SELECT id, user_id, filename, size, profile, last_modified, chunk_size, total_chunks,
 			status, target_path, folder_id, error_message, created_at, updated_at, completed_at
 		FROM upload_sessions
-		WHERE id = ? AND user_id = ? AND lower(substr(filename, -4)) = '.cbz'
+		WHERE id = ? AND user_id = ? AND `+supportedUploadExtSQL+`
 	`, id, userID)
 	return scanUploadSession(row)
+}
+
+func (db *DB) FindPendingDeviceUploadSession(userID int64, profile string) (*UploadSession, error) {
+	row := db.QueryRow(`
+		SELECT id, user_id, filename, size, profile, last_modified, chunk_size, total_chunks,
+			status, target_path, folder_id, error_message, created_at, updated_at, completed_at
+		FROM upload_sessions
+		WHERE user_id = ?
+			AND profile = ?
+			AND `+supportedUploadExtSQL+`
+			AND status IN ('queued', 'active', 'paused', 'assembling')
+		ORDER BY rowid DESC
+		LIMIT 1
+	`, userID, profile)
+	return scanUploadSession(row)
+}
+
+func (db *DB) LatestDeviceUploadStatus(userID int64, profile string) (string, error) {
+	var status string
+	err := db.QueryRow(`
+		SELECT status
+		FROM upload_sessions
+		WHERE user_id = ?
+			AND profile = ?
+			AND `+supportedUploadExtSQL+`
+		ORDER BY rowid DESC
+		LIMIT 1
+	`, userID, profile).Scan(&status)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return status, err
+}
+
+func (db *DB) ActivateQueuedUploadSession(id, filename string, size, lastModified, chunkSize, totalChunks int64, targetPath string, folderID *int64) error {
+	_, err := db.Exec(`
+		UPDATE upload_sessions
+		SET filename = ?, size = ?, last_modified = ?, chunk_size = ?, total_chunks = ?,
+			target_path = ?, folder_id = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND status = ?
+	`, filename, size, lastModified, chunkSize, totalChunks, targetPath, folderID, UploadStatusActive, id, UploadStatusQueued)
+	return err
 }
 
 func (db *DB) ListPendingUploadSessions(userID int64) ([]PendingUploadSession, error) {
@@ -103,10 +151,21 @@ func (db *DB) ListPendingUploadSessions(userID int64) ([]PendingUploadSession, e
 			s.completed_at, COUNT(c.chunk_index) AS uploaded_count
 		FROM upload_sessions s
 		LEFT JOIN upload_chunks c ON c.upload_id = s.id
-		WHERE s.user_id = ? AND lower(substr(s.filename, -4)) = '.cbz'
-			AND s.status IN ('active', 'paused', 'failed', 'assembling')
+		WHERE s.user_id = ? AND `+supportedUploadExtAliasSQL+`
+			AND s.status IN ('queued', 'active', 'paused', 'failed', 'assembling')
 		GROUP BY s.id
-		ORDER BY s.updated_at DESC
+		ORDER BY
+			CASE s.status
+				WHEN 'active' THEN 0
+				WHEN 'assembling' THEN 0
+				WHEN 'queued' THEN 1
+				WHEN 'failed' THEN 2
+				WHEN 'paused' THEN 3
+				ELSE 4
+			END,
+			s.created_at ASC,
+			s.rowid ASC,
+			s.id ASC
 	`, userID)
 	if err != nil {
 		return nil, err
@@ -229,6 +288,24 @@ func (db *DB) CancelUploadSession(uploadID string) error {
 
 func (db *DB) DeleteUploadChunks(uploadID string) error {
 	_, err := db.Exec(`DELETE FROM upload_chunks WHERE upload_id = ?`, uploadID)
+	return err
+}
+
+func (db *DB) ResetStaleAssemblingUploads() error {
+	_, err := db.Exec(`
+		UPDATE upload_sessions
+		SET status = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE status = ?
+	`, UploadStatusPaused, UploadStatusAssembling)
+	return err
+}
+
+func (db *DB) CancelStaleQueuedUploads() error {
+	_, err := db.Exec(`
+		UPDATE upload_sessions
+		SET status = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE status = ?
+	`, UploadStatusCancelled, UploadStatusQueued)
 	return err
 }
 

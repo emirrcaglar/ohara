@@ -8,14 +8,20 @@ import (
 	"ohara/src/internal/db"
 )
 
-const maxPageImageBytes = 32 << 20 // 32 MiB
+const (
+	maxPageImageBytes = 32 << 20 // 32 MiB
+	maxFileChunkBytes = 4 << 20  // 4 MiB per range RPC chunk
+)
 
 type ControlMessage struct {
 	Type        string                  `json:"type"`
 	ReqID       string                  `json:"reqId,omitempty"`
+	UploadID    string                  `json:"uploadId,omitempty"`
 	Fingerprint string                  `json:"fingerprint,omitempty"`
 	FolderID    *int64                  `json:"folderId,omitempty"`
 	Page        int                     `json:"page,omitempty"`
+	Offset      int64                   `json:"offset,omitempty"`
+	Length      int64                   `json:"length,omitempty"`
 	Status      int                     `json:"status,omitempty"`
 	Error       string                  `json:"error,omitempty"`
 	Chapters    []db.DeviceCatalogEntry `json:"chapters,omitempty"`
@@ -24,16 +30,34 @@ type ControlMessage struct {
 
 type BinaryPageHeader struct {
 	ReqID       string `json:"reqId"`
+	Kind        string `json:"kind,omitempty"` // "" or "page" for page images; "file" for byte ranges
 	ContentType string `json:"contentType"`
+	TotalSize   int64  `json:"totalSize,omitempty"`
+	Offset      int64  `json:"offset,omitempty"`
 	Size        int    `json:"size"`
 }
 
 func encodeBinaryPage(reqID, contentType string, data []byte) ([]byte, error) {
-	headerBytes, err := json.Marshal(BinaryPageHeader{
+	return encodeBinaryFrame(BinaryPageHeader{
 		ReqID:       reqID,
 		ContentType: contentType,
 		Size:        len(data),
-	})
+	}, data)
+}
+
+func encodeBinaryFile(reqID, contentType string, totalSize, offset int64, data []byte) ([]byte, error) {
+	return encodeBinaryFrame(BinaryPageHeader{
+		ReqID:       reqID,
+		Kind:        "file",
+		ContentType: contentType,
+		TotalSize:   totalSize,
+		Offset:      offset,
+		Size:        len(data),
+	}, data)
+}
+
+func encodeBinaryFrame(header BinaryPageHeader, data []byte) ([]byte, error) {
+	headerBytes, err := json.Marshal(header)
 	if err != nil {
 		return nil, err
 	}

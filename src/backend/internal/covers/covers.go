@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -65,10 +66,8 @@ func (c *Cache) OpenDeviceCover(fingerprint string) (*os.File, error) {
 	return os.Open(filepath.Join(c.dir, "device-"+fingerprint+".jpg"))
 }
 
-// SaveDeviceCover compresses and caches a device chapter cover by fingerprint.
-// Returns the cached JPEG bytes on success.
-func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) {
-	if fingerprint == "" || len(raw) == 0 || len(raw) > maxEncodedBytes {
+func encodeThumbnail(raw []byte) ([]byte, error) {
+	if len(raw) == 0 || len(raw) > maxEncodedBytes {
 		return nil, fmt.Errorf("invalid cover payload")
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
@@ -92,10 +91,24 @@ func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) 
 		height = maxHeight
 	}
 	thumbnail := image.NewRGBA(image.Rect(0, 0, width, height))
+	// JPEG has no alpha channel. Composite transparent PNG/WebP covers on white.
 	draw.Draw(thumbnail, thumbnail.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
 	xdraw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), source, source.Bounds(), draw.Over, nil)
 	var encoded bytes.Buffer
 	if err := jpeg.Encode(&encoded, thumbnail, &jpeg.Options{Quality: 75}); err != nil {
+		return nil, err
+	}
+	return encoded.Bytes(), nil
+}
+
+// SaveDeviceCover compresses and caches a device chapter cover by fingerprint.
+// Returns the cached JPEG bytes on success.
+func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) {
+	if fingerprint == "" {
+		return nil, fmt.Errorf("invalid cover payload")
+	}
+	encoded, err := encodeThumbnail(raw)
+	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(c.dir, 0755); err != nil {
@@ -106,7 +119,7 @@ func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) 
 		return nil, err
 	}
 	defer os.Remove(file.Name())
-	if _, err := file.Write(encoded.Bytes()); err != nil {
+	if _, err := file.Write(encoded); err != nil {
 		file.Close()
 		return nil, err
 	}
@@ -116,7 +129,38 @@ func (c *Cache) SaveDeviceCover(fingerprint string, raw []byte) ([]byte, error) 
 	if err := os.Rename(file.Name(), filepath.Join(c.dir, "device-"+fingerprint+".jpg")); err != nil {
 		return nil, err
 	}
-	return encoded.Bytes(), nil
+	return encoded, nil
+}
+
+// SaveCover validates, compresses, and atomically caches a cover thumbnail for a hosted file.
+func (c *Cache) SaveCover(path string, raw []byte) ([]byte, error) {
+	key, err := c.key(path)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := encodeThumbnail(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(c.dir, 0755); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(c.dir, "cover-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(encoded); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(file.Name(), filepath.Join(c.dir, key+".jpg")); err != nil {
+		return nil, err
+	}
+	return encoded, nil
 }
 
 // Generate is called by the single background worker. Publication is atomic so
@@ -131,49 +175,46 @@ func (c *Cache) Generate(path string) error {
 			return nil
 		}
 	}
-	archive, err := manga.Open(path)
+
+	var raw []byte
+	format := manga.FormatForPath(path)
+	switch format {
+	case manga.FormatCBZ:
+		archive, err := manga.Open(path)
+		if err != nil {
+			return err
+		}
+		defer archive.Close()
+		page, err := archive.OpenPage(0)
+		if err != nil {
+			return err
+		}
+		defer page.Close()
+		raw, err = io.ReadAll(io.LimitReader(page, maxEncodedBytes+1))
+		if err != nil {
+			return err
+		}
+		if len(raw) > maxEncodedBytes {
+			return fmt.Errorf("cover exceeds encoded size limit")
+		}
+	case manga.FormatEPUB:
+		coverBytes, _, err := manga.ExtractEPUBCover(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raw = coverBytes
+	case manga.FormatPDF:
+		// PDF covers are captured client-side by pdf.js via PUT /api/manga/{id}/cover.
+		return nil
+	default:
+		return nil
+	}
+
+	encoded, err := encodeThumbnail(raw)
 	if err != nil {
-		return err
-	}
-	defer archive.Close()
-	page, err := archive.OpenPage(0)
-	if err != nil {
-		return err
-	}
-	defer page.Close()
-	raw, err := io.ReadAll(io.LimitReader(page, maxEncodedBytes+1))
-	if err != nil {
-		return err
-	}
-	if len(raw) > maxEncodedBytes {
-		return fmt.Errorf("cover exceeds encoded size limit")
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxPixels {
-		return fmt.Errorf("cover exceeds pixel limit")
-	}
-	source, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	width, height := config.Width, config.Height
-	if width > maxWidth {
-		height = max(1, height*maxWidth/width)
-		width = maxWidth
-	}
-	if height > maxHeight {
-		width = max(1, width*maxHeight/height)
-		height = maxHeight
-	}
-	thumbnail := image.NewRGBA(image.Rect(0, 0, width, height))
-	// JPEG has no alpha channel. Composite transparent PNG/WebP covers on white.
-	draw.Draw(thumbnail, thumbnail.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
-	xdraw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), source, source.Bounds(), draw.Over, nil)
-	var encoded bytes.Buffer
-	if err := jpeg.Encode(&encoded, thumbnail, &jpeg.Options{Quality: 75}); err != nil {
 		return err
 	}
 	if current, err := c.key(path); err != nil || current != key {
@@ -182,8 +223,8 @@ func (c *Cache) Generate(path string) error {
 	if err := os.MkdirAll(c.dir, 0755); err != nil {
 		return err
 	}
-	if encoded.Len() >= len(raw) {
-		// Remember covers that are already smaller, including across restarts.
+	if format == manga.FormatCBZ && len(encoded) >= len(raw) {
+		// Remember CBZ covers that are already smaller, including across restarts.
 		return os.WriteFile(filepath.Join(c.dir, key+".original"), nil, 0644)
 	}
 	file, err := os.CreateTemp(c.dir, "cover-*.tmp")
@@ -191,7 +232,7 @@ func (c *Cache) Generate(path string) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	if _, err := file.Write(encoded.Bytes()); err != nil {
+	if _, err := file.Write(encoded); err != nil {
 		file.Close()
 		return err
 	}

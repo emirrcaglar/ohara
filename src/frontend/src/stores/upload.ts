@@ -2,25 +2,35 @@ import { computed, markRaw, onScopeDispose, ref, toRaw } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError } from '../api/client'
 import {
+  cancelAllUploads,
   cancelUpload,
   checkUploadNames,
   completeUpload,
   getUploadStatus,
   listPendingUploads,
+  pauseAllUploads,
   pauseUpload,
+  resumeAllUploads,
+  resumeUpload,
   uploadFile,
 } from '../api/upload'
 import { uploadDeviceManga } from '../api/manga'
 import type { PendingUpload } from '../api/upload'
-import { compareByNaturalText } from '../utils/naturalSort'
+import { compareByNaturalText, compareNaturalText } from '../utils/naturalSort'
 import {
+  formatFileSize,
+  formatUploadError,
+  isSupportedUploadName,
   matchesUploadFile,
+  requestUploadFilePermission,
   restoreUploadFile,
-  uploadAccept,
   uploadFileHandle,
+  validateUploadFile,
 } from '../utils/uploadFiles'
 import { uploadStorage } from '../utils/uploadStorage'
 import type { SavedUpload } from '../utils/uploadStorage'
+
+export type TransferSortMode = 'queue' | 'name-asc' | 'name-desc' | 'size-desc'
 
 export interface TransferItemData {
   id: string
@@ -28,14 +38,32 @@ export interface TransferItemData {
   fingerprint?: string
   name: string
   progress: number
+  size?: number
   sizeInfo?: string
   status: 'queued' | 'active' | 'complete' | 'paused' | 'failed' | 'exists'
+  finalizing?: boolean
   eta?: string
   speed?: string
+  errorMessage?: string
   storagePath?: string
   needsFile?: boolean
+  hasHandle?: boolean
   canResume?: boolean
+  isDevice?: boolean
   folderId: number | null
+  queueOrder?: number
+}
+
+export interface RejectedUploadItem {
+  name: string
+  reason: string
+}
+
+export interface EnqueueResult {
+  added: number
+  reconnected: number
+  rejected: number
+  existing: number
 }
 
 interface UploadJob extends Omit<SavedUpload, 'status'> {
@@ -49,21 +77,69 @@ interface UploadJob extends Omit<SavedUpload, 'status'> {
   retries: number
   retryAt: number
   readyToFinalize?: boolean
+  staleRecovered?: boolean
 }
 
+interface PendingDeviceItem {
+  id: string
+  mangaId: number
+  fingerprint?: string
+  name: string
+  folderId: number | null
+  seq: number
+}
+
+const MAX_JOB_RETRIES = 5
+const SORT_STORAGE_KEY = 'ohara-transfers-sort'
+const TRANSFER_SORT_MODES: readonly TransferSortMode[] = [
+  'queue',
+  'name-asc',
+  'name-desc',
+  'size-desc',
+]
 const compareNames = compareByNaturalText<UploadJob>((item) => item.name)
+
+function loadSortMode(): TransferSortMode {
+  try {
+    const raw = window.localStorage.getItem(SORT_STORAGE_KEY)
+    if (raw && (TRANSFER_SORT_MODES as readonly string[]).includes(raw)) {
+      return raw as TransferSortMode
+    }
+  } catch {
+    // Storage may be unavailable.
+  }
+  return 'queue'
+}
+
+function saveSortMode(mode: TransferSortMode): void {
+  try {
+    window.localStorage.setItem(SORT_STORAGE_KEY, mode)
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+function normalizeFolderId(folderId: number | null | undefined): number | null {
+  if (typeof folderId !== 'number' || !Number.isInteger(folderId) || folderId <= 0) return null
+  return folderId
+}
 
 export const useUploadStore = defineStore('upload', () => {
   const jobs = ref<UploadJob[]>([])
   const remoteTransfers = ref<TransferItemData[]>([])
-  const pendingDeviceKeys = ref(new Set<string>())
+  const pendingDeviceItems = ref(new Map<string, PendingDeviceItem>())
   const loadingTransfers = ref(false)
   const transfersError = ref<string | null>(null)
   const storageNotice = ref<string | null>(null)
-  const rejectedItems = ref<string[]>([])
+  const rejectedItems = ref<RejectedUploadItem[]>([])
   const processingUploads = ref(false)
+  const panelOpen = ref(false)
+  const sortMode = ref<TransferSortMode>(loadSortMode())
+  const lastCompletedAt = ref(0)
   let userId: number | null = null
   let generation = 0
+  let deviceBatchGeneration = 0
+  let pendingDeviceSeq = 0
   let initialization: Promise<void> = Promise.resolve()
   let worker: Promise<void> | undefined
   let controller: AbortController | undefined
@@ -74,29 +150,174 @@ export const useUploadStore = defineStore('upload', () => {
   let onCompleteCallback: (() => void) | null = null
 
   const queuedItems = computed(() =>
-    jobs.value.filter((job) => job.status === 'queued' && job.file),
+    jobs.value.filter((job) => job.confirmed && job.status === 'queued' && (job.file || job.readyToFinalize)),
   )
   const draftItems = computed(() => jobs.value.filter((job) => !job.confirmed))
   const transfers = computed(() =>
-    jobs.value.filter((job) => job.status !== 'queued').map(toTransfer),
+    jobs.value.filter((job) => job.confirmed && job.status !== 'queued').map(toTransfer),
   )
+  function setSortMode(mode: TransferSortMode) {
+    sortMode.value = mode
+    saveSortMode(mode)
+  }
+
+  function cycleSortMode() {
+    const index = TRANSFER_SORT_MODES.indexOf(sortMode.value)
+    const next = TRANSFER_SORT_MODES[(index + 1) % TRANSFER_SORT_MODES.length]
+    setSortMode(next)
+  }
+
   const visibleTransfers = computed(() => {
-    const local = [...jobs.value].sort((a, b) => a.order - b.order).map(toTransfer)
-    return [
-      ...local.filter((item) => item.status === 'active'),
-      ...local.filter((item) => item.status === 'queued'),
-      ...local.filter((item) => item.status !== 'active' && item.status !== 'queued'),
-      ...remoteTransfers.value.filter(
-        (item) => !jobs.value.some((job) => job.uploadId === item.uploadId),
-      ),
+    const local = jobs.value
+      .filter((job) => job.confirmed)
+      .map(toTransfer)
+    const remote = remoteTransfers.value.filter(
+      (item) => !jobs.value.some((job) => job.uploadId && job.uploadId === item.uploadId),
+    )
+    const optimistic: TransferItemData[] = []
+    for (const item of pendingDeviceItems.value.values()) {
+      const alreadySynced =
+        item.fingerprint &&
+        remote.some((transfer) => transfer.fingerprint === item.fingerprint)
+      if (alreadySynced) continue
+      optimistic.push({
+        id: item.id,
+        fingerprint: item.fingerprint,
+        name: item.name,
+        progress: 0,
+        folderId: item.folderId,
+        status: 'queued',
+        isDevice: true,
+        eta: 'Waiting in queue',
+        speed: '--',
+        queueOrder: item.seq,
+      })
+    }
+    const all = [
+      ...local.map((item) => ({ item, group: 0 })),
+      ...remote.map((item) => ({ item, group: 1 })),
+      ...optimistic.map((item) => ({ item, group: 2 })),
     ]
+    const rank: Record<TransferItemData['status'], number> = {
+      active: 0,
+      queued: 1,
+      failed: 2,
+      paused: 3,
+      complete: 4,
+      exists: 4,
+    }
+    const mode = sortMode.value
+    const tieBreak = (a: TransferItemData, b: TransferItemData) =>
+      compareNaturalText(a.name, b.name) || a.id.localeCompare(b.id)
+
+    all.sort((entryA, entryB) => {
+      const a = entryA.item
+      const b = entryB.item
+      if (mode === 'queue') {
+        const rankDiff = rank[a.status] - rank[b.status]
+        if (rankDiff !== 0) return rankDiff
+        if (entryA.group !== entryB.group) return entryA.group - entryB.group
+        const orderDiff = (a.queueOrder ?? 0) - (b.queueOrder ?? 0)
+        if (orderDiff !== 0) return orderDiff
+        return tieBreak(a, b)
+      }
+      // Keep active transfers pinned at the top in non-queue sort modes.
+      const activeDiff = (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1)
+      if (activeDiff !== 0) return activeDiff
+      if (mode === 'name-asc') {
+        return compareNaturalText(a.name, b.name) || rank[a.status] - rank[b.status] || a.id.localeCompare(b.id)
+      }
+      if (mode === 'name-desc') {
+        return compareNaturalText(b.name, a.name) || rank[a.status] - rank[b.status] || a.id.localeCompare(b.id)
+      }
+      // 'size-desc': sized items descending first, then unknown-size items.
+      const sizeA = a.size && a.size > 0 ? a.size : -1
+      const sizeB = b.size && b.size > 0 ? b.size : -1
+      if (sizeA !== sizeB) return sizeB - sizeA
+      return tieBreak(a, b)
+    })
+
+    return all.map((entry) => entry.item)
   })
-  const hasActiveTransfers = computed(() => visibleTransfers.value.length > 0)
-  const totalBandwidth = computed(
-    () =>
-      ((jobs.value.reduce((sum, job) => sum + job.bytesPerSecond, 0) * 8) / 1024 ** 2).toFixed(2) +
-      ' Mbps',
+  const activeCount = computed(
+    () => visibleTransfers.value.filter((item) => item.status === 'active').length,
   )
+  const queuedCount = computed(
+    () => visibleTransfers.value.filter((item) => item.status === 'queued').length,
+  )
+  const failedCount = computed(
+    () => visibleTransfers.value.filter((item) => item.status === 'failed').length,
+  )
+  const completedCount = computed(
+    () => visibleTransfers.value.filter((item) => item.status === 'complete').length,
+  )
+  const hasFinishedTransfers = computed(() =>
+    jobs.value.some((job) => job.confirmed && (job.status === 'complete' || job.status === 'exists')),
+  )
+  const hasPausableTransfers = computed(
+    () =>
+      jobs.value.some((job) => job.confirmed && (job.status === 'active' || job.status === 'queued')) ||
+      remoteTransfers.value.some(
+        (item) => item.isDevice && (item.status === 'active' || item.status === 'queued'),
+      ),
+  )
+  const hasResumableTransfers = computed(
+    () =>
+      jobs.value.some(
+        (job) =>
+          job.confirmed &&
+          job.status === 'paused' &&
+          (job.file || job.handle || job.readyToFinalize),
+      ) || remoteTransfers.value.some((item) => item.isDevice && item.status === 'paused'),
+  )
+  const hasFailedRetryable = computed(() =>
+    jobs.value.some(
+      (job) =>
+        job.confirmed &&
+        job.status === 'failed' &&
+        (job.file || job.handle || job.readyToFinalize),
+    ),
+  )
+  const overallProgress = computed(() => {
+    const inFlight = visibleTransfers.value.filter(
+      (item) => item.status === 'active' || item.status === 'queued',
+    )
+    if (!inFlight.length) return completedCount.value > 0 ? 100 : 0
+    const knownSizes = inFlight
+      .map((item) => item.size ?? 0)
+      .filter((size) => size > 0)
+    const fallbackWeight = knownSizes.length
+      ? knownSizes.reduce((sum, size) => sum + size, 0) / knownSizes.length
+      : 1
+    let totalWeight = 0
+    let loadedWeight = 0
+    for (const item of inFlight) {
+      const weight = item.size && item.size > 0 ? item.size : fallbackWeight
+      totalWeight += weight
+      loadedWeight += (weight * item.progress) / 100
+    }
+    if (totalWeight <= 0) return 0
+    return Math.round((loadedWeight / totalWeight) * 100)
+  })
+  const hasActiveTransfers = computed(() => activeCount.value > 0 || queuedCount.value > 0)
+  const totalBandwidth = computed(() => {
+    const bps = jobs.value.reduce((sum, job) => sum + job.bytesPerSecond, 0)
+    if (bps <= 0) return '--'
+    return (bps / 1024 ** 2).toFixed(2) + ' MB/s'
+  })
+
+  function openPanel() {
+    panelOpen.value = true
+    void fetchPendingTransfers(visibleTransfers.value.length > 0)
+  }
+
+  function closePanel() {
+    panelOpen.value = false
+  }
+
+  function clearRejectedItems() {
+    rejectedItems.value = []
+  }
 
   function savedJob(job: UploadJob): SavedUpload {
     return {
@@ -117,6 +338,7 @@ export const useUploadStore = defineStore('upload', () => {
 
   // Serialize mutations so an older save cannot resurrect a canceled job.
   function write(operation: () => Promise<unknown>): Promise<void> {
+    if (!storageAvailable) return Promise.resolve()
     const result = writes.then(operation).then(
       () => {},
       () => {
@@ -141,6 +363,7 @@ export const useUploadStore = defineStore('upload', () => {
   function fromSaved(saved: SavedUpload): UploadJob {
     return {
       ...saved,
+      folderId: normalizeFolderId(saved.folderId),
       handle: saved.handle && markRaw(saved.handle),
       status: saved.status === 'active' ? 'queued' : saved.status,
       bytesPerSecond: 0,
@@ -155,6 +378,7 @@ export const useUploadStore = defineStore('upload', () => {
     if (userId === nextUserId) return
     userId = nextUserId
     const version = ++generation
+    deviceBatchGeneration++
     controller?.abort()
     lockController?.abort()
     if (timer !== undefined) window.clearTimeout(timer)
@@ -162,10 +386,11 @@ export const useUploadStore = defineStore('upload', () => {
     const previousWorker = worker
     jobs.value = []
     remoteTransfers.value = []
-    pendingDeviceKeys.value = new Set()
+    pendingDeviceItems.value = new Map()
     rejectedItems.value = []
     transfersError.value = null
     storageNotice.value = null
+    panelOpen.value = false
     storageAvailable = true
     onCompleteCallback = null
     initialization = (async () => {
@@ -177,7 +402,7 @@ export const useUploadStore = defineStore('upload', () => {
         const saved = await uploadStorage.list(nextUserId)
         const restored = await Promise.all(
           saved
-            .filter((record) => record.name.toLowerCase().endsWith(uploadAccept))
+            .filter((record) => isSupportedUploadName(record.name))
             .sort((a, b) => a.order - b.order)
             .map(async (record) => {
               const job = fromSaved(record)
@@ -207,41 +432,71 @@ export const useUploadStore = defineStore('upload', () => {
     })
   }
 
-  async function enqueue(files: File[], folderId: number | null = null) {
+  async function enqueue(files: File[], folderId: number | null = null): Promise<EnqueueResult> {
     await initialization
-    if (userId === null) return
+    const result: EnqueueResult = { added: 0, reconnected: 0, rejected: 0, existing: 0 }
+    if (userId === null || files.length === 0) return result
     const version = generation
+    const normalizedFolder = normalizeFolderId(folderId)
+
+    const validFiles: File[] = []
+    const nextRejected: RejectedUploadItem[] = []
+    for (const file of files) {
+      const reason = validateUploadFile(file)
+      if (reason) {
+        nextRejected.push({ name: file.name, reason })
+        result.rejected++
+      } else {
+        validFiles.push(file)
+      }
+    }
+
     // This request contains names only. The init endpoint repeats the check
     // before any chunks are sent, including when this preflight is offline.
     const existingNames = new Set(
-      await checkUploadNames(files.map((file) => file.name)).catch(() => []),
+      validFiles.length
+        ? (await checkUploadNames(validFiles.map((file) => file.name)).catch(() => [])).map((name) =>
+            name.toLowerCase(),
+          )
+        : [],
     )
-    if (version !== generation) return
-    rejectedItems.value = []
+    if (version !== generation) return result
+    rejectedItems.value = nextRejected
+
     const added: UploadJob[] = []
-    for (const file of files) {
-      if (!file.name.toLowerCase().endsWith(uploadAccept)) {
-        rejectedItems.value.push(file.name)
-        continue
-      }
+    for (const file of validFiles) {
       // Reconnect an interrupted source to its original destination, even when
       // the library is currently showing a different folder.
       const interrupted = jobs.value.find(
         (job) =>
-          !['complete', 'exists'].includes(job.status) && !job.file && matchesUploadFile(file, job),
+          job.confirmed &&
+          !['complete', 'exists'].includes(job.status) &&
+          !job.file &&
+          matchesUploadFile(file, job),
       )
       if (interrupted) {
         attachFile(interrupted, file)
+        interrupted.status = 'queued'
         await save(interrupted)
+        result.reconnected++
         continue
       }
+
+      // Skip exact duplicate already staged as draft in this batch or earlier.
+      const alreadyDraft = [...jobs.value, ...added].some(
+        (job) => !job.confirmed && job.name.toLowerCase() === file.name.toLowerCase(),
+      )
+      if (alreadyDraft) continue
+
       const exists =
-        existingNames.has(file.name) ||
+        existingNames.has(file.name.toLowerCase()) ||
         [...jobs.value, ...added].some(
           (job) =>
             !['complete', 'exists'].includes(job.status) &&
             job.name.toLowerCase() === file.name.toLowerCase(),
         )
+      if (exists) result.existing++
+
       const handle = uploadFileHandle(file)
       added.push({
         id: 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2),
@@ -249,7 +504,7 @@ export const useUploadStore = defineStore('upload', () => {
         name: file.name,
         size: file.size,
         lastModified: file.lastModified,
-        folderId,
+        folderId: normalizedFolder,
         order: 0,
         confirmed: false,
         status: exists ? 'exists' : 'queued',
@@ -262,6 +517,7 @@ export const useUploadStore = defineStore('upload', () => {
         retries: 0,
         retryAt: 0,
       })
+      result.added++
     }
     const startOrder = Math.max(-1, ...jobs.value.map((job) => job.order)) + 1
     added.sort(compareNames).forEach((job, index) => {
@@ -269,17 +525,35 @@ export const useUploadStore = defineStore('upload', () => {
     })
     jobs.value.push(...added)
     await Promise.all(added.map(save))
-    startWorker()
+    if (result.reconnected > 0) startWorker()
+    return result
+  }
+
+  async function removeDraft(id: string) {
+    const draft = jobs.value.find((job) => job.id === id && !job.confirmed)
+    if (!draft) return
+    jobs.value = jobs.value.filter((job) => job.id !== id)
+    await forget(draft)
+  }
+
+  async function setDraftFolder(folderId: number | null) {
+    const normalized = normalizeFolderId(folderId)
+    const drafts = jobs.value.filter((job) => !job.confirmed)
+    drafts.forEach((job) => {
+      job.folderId = normalized
+    })
+    await Promise.all(drafts.map(save))
   }
 
   function attachFile(job: UploadJob, file: File) {
     const handle = uploadFileHandle(file)
     job.file = markRaw(file)
-    job.handle = handle && markRaw(handle)
+    if (handle) job.handle = markRaw(handle)
     job.sourceIssue = undefined
     job.message = undefined
     job.retries = 0
     job.retryAt = 0
+    job.staleRecovered = false
     if (job.status === 'failed') job.status = 'paused'
   }
 
@@ -365,6 +639,34 @@ export const useUploadStore = defineStore('upload', () => {
     await Promise.all(drafts.map(forget))
   }
 
+  async function clearFinishedTransfers() {
+    const finished = jobs.value.filter(
+      (job) => job.confirmed && (job.status === 'complete' || job.status === 'exists'),
+    )
+    if (!finished.length) return
+    const finishedIds = new Set(finished.map((job) => job.id))
+    jobs.value = jobs.value.filter((job) => !finishedIds.has(job.id))
+    await Promise.all(finished.map(forget))
+  }
+
+  async function retryAllFailed() {
+    const failed = jobs.value.filter(
+      (job) =>
+        job.confirmed &&
+        job.status === 'failed' &&
+        (job.file || job.readyToFinalize),
+    )
+    for (const job of failed) {
+      job.status = 'queued'
+      job.message = undefined
+      job.retryAt = 0
+      job.retries = 0
+      job.staleRecovered = false
+    }
+    await Promise.all(failed.map(save))
+    if (failed.length) startWorker()
+  }
+
   async function fetchPendingTransfers(silent = false) {
     await initialization
     if (userId === null) return
@@ -373,12 +675,12 @@ export const useUploadStore = defineStore('upload', () => {
     try {
       const pending = await listPendingUploads()
       if (version === generation) {
-        remoteTransfers.value = pending.map(pendingTransfer)
-        const nextPending = new Set(pendingDeviceKeys.value)
+        remoteTransfers.value = pending.map((upload, index) => pendingTransfer(upload, index))
+        const nextPending = new Map(pendingDeviceItems.value)
         for (const item of remoteTransfers.value) {
           if (item.fingerprint) nextPending.delete(item.fingerprint)
         }
-        pendingDeviceKeys.value = nextPending
+        pendingDeviceItems.value = nextPending
         transfersError.value = null
         for (const job of jobs.value) {
           if (['active', 'complete', 'exists'].includes(job.status)) continue
@@ -388,6 +690,9 @@ export const useUploadStore = defineStore('upload', () => {
               ? Math.round((server.uploadedCount / server.totalChunks) * 100)
               : 0
             job.readyToFinalize = server.complete
+            if (server.status === 'failed' && server.error) {
+              job.message = formatUploadError(server.error)
+            }
           } else if (job.uploadId) {
             // The last response can be lost after the server finished. Check
             // that checkpoint even when local file access has already expired.
@@ -402,7 +707,7 @@ export const useUploadStore = defineStore('upload', () => {
         }
       }
     } catch (error) {
-      if (version === generation) transfersError.value = errorMessage(error)
+      if (version === generation) transfersError.value = formatUploadError(error)
     } finally {
       if (version === generation) {
         if (!silent) loadingTransfers.value = false
@@ -411,24 +716,96 @@ export const useUploadStore = defineStore('upload', () => {
     }
   }
 
+  function setPendingDeviceItem(entry: PendingDeviceItem) {
+    const key = entry.fingerprint || String(entry.mangaId)
+    const next = new Map(pendingDeviceItems.value)
+    next.set(key, entry)
+    pendingDeviceItems.value = next
+  }
+
+  function deletePendingDeviceItem(key: string) {
+    if (!pendingDeviceItems.value.has(key)) return
+    const next = new Map(pendingDeviceItems.value)
+    next.delete(key)
+    pendingDeviceItems.value = next
+  }
+
   async function uploadFromDevice(
     mangaId: number,
     fingerprint?: string,
     folderId?: number | null,
+    filename?: string,
   ) {
     const key = fingerprint || String(mangaId)
-    const next = new Set(pendingDeviceKeys.value)
-    next.add(key)
-    pendingDeviceKeys.value = next
+    const normalizedFolder = normalizeFolderId(folderId)
+    setPendingDeviceItem({
+      id: 'device-pending-' + key,
+      mangaId,
+      fingerprint,
+      name: filename || `Chapter #${Math.abs(mangaId)}`,
+      folderId: normalizedFolder,
+      seq: pendingDeviceSeq++,
+    })
     try {
-      await uploadDeviceManga(mangaId, folderId)
+      await uploadDeviceManga(mangaId, normalizedFolder)
       void fetchPendingTransfers(true)
     } catch (error) {
-      const cleaned = new Set(pendingDeviceKeys.value)
-      cleaned.delete(key)
-      pendingDeviceKeys.value = cleaned
+      deletePendingDeviceItem(key)
       throw error
     }
+  }
+
+  async function uploadBatchFromDevice(
+    items: Array<{ id: number; fingerprint?: string; fileName?: string; title?: string }>,
+    folderId: number | null,
+  ): Promise<string | null> {
+    if (!items.length) return null
+    const normalizedFolder = normalizeFolderId(folderId)
+    const queued: PendingDeviceItem[] = []
+    const next = new Map(pendingDeviceItems.value)
+
+    for (const item of items) {
+      const key = item.fingerprint || String(item.id)
+      const alreadyRemote =
+        item.fingerprint &&
+        remoteTransfers.value.some((transfer) => transfer.fingerprint === item.fingerprint)
+      if (alreadyRemote || next.has(key)) continue
+      const entry: PendingDeviceItem = {
+        id: 'device-pending-' + key,
+        mangaId: item.id,
+        fingerprint: item.fingerprint,
+        name: item.fileName || item.title || `Chapter #${Math.abs(item.id)}`,
+        folderId: normalizedFolder,
+        seq: pendingDeviceSeq++,
+      }
+      next.set(key, entry)
+      queued.push(entry)
+    }
+
+    pendingDeviceItems.value = next
+    openPanel()
+    if (!queued.length) return null
+
+    // Dispatch sequentially so server queue rows and device upload_req messages preserve exact order.
+    const batchVersion = deviceBatchGeneration
+    let firstError: string | null = null
+    for (const entry of queued) {
+      if (batchVersion !== deviceBatchGeneration) break
+      const key = entry.fingerprint || String(entry.mangaId)
+      try {
+        await uploadDeviceManga(entry.mangaId, normalizedFolder)
+      } catch (error) {
+        deletePendingDeviceItem(key)
+        if (!isExistingUploadError(error) && !firstError) {
+          firstError = formatUploadError(error)
+        }
+      }
+    }
+
+    if (batchVersion === deviceBatchGeneration) {
+      await fetchPendingTransfers(true)
+    }
+    return firstError
   }
 
   function deviceUploadFor(
@@ -438,24 +815,29 @@ export const useUploadStore = defineStore('upload', () => {
     if (fingerprint) {
       const active = remoteTransfers.value.find((item) => item.fingerprint === fingerprint)
       if (active) return { status: active.status, progress: active.progress }
-      if (pendingDeviceKeys.value.has(fingerprint)) return { status: 'queued', progress: 0 }
+      if (pendingDeviceItems.value.has(fingerprint)) return { status: 'queued', progress: 0 }
     }
-    if (pendingDeviceKeys.value.has(String(mangaId))) return { status: 'queued', progress: 0 }
+    if (pendingDeviceItems.value.has(String(mangaId))) return { status: 'queued', progress: 0 }
     return undefined
   }
 
   function clearPendingDeviceUploads() {
-    if (pendingDeviceKeys.value.size > 0) pendingDeviceKeys.value = new Set()
+    if (pendingDeviceItems.value.size > 0) pendingDeviceItems.value = new Map()
   }
 
   async function processAll() {
     await initialization
-    const waiting = jobs.value.filter(
-      (job) => job.status === 'queued' || (!job.confirmed && job.status === 'exists'),
-    )
+    const existingDrafts = jobs.value.filter((job) => !job.confirmed && job.status === 'exists')
+    const waiting = jobs.value.filter((job) => !job.confirmed && job.status === 'queued')
+    if (existingDrafts.length) {
+      const existingIds = new Set(existingDrafts.map((job) => job.id))
+      jobs.value = jobs.value.filter((job) => !existingIds.has(job.id))
+      await Promise.all(existingDrafts.map(forget))
+    }
     waiting.forEach((job) => {
       job.confirmed = true
     })
+    rejectedItems.value = []
     await Promise.all(waiting.map(save))
     startWorker()
   }
@@ -466,7 +848,7 @@ export const useUploadStore = defineStore('upload', () => {
     processingUploads.value = true
     worker = runWorker(version)
       .catch((error) => {
-        if (version === generation) transfersError.value = errorMessage(error)
+        if (version === generation) transfersError.value = formatUploadError(error)
       })
       .finally(() => {
         worker = undefined
@@ -529,19 +911,22 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   async function sendJob(job: UploadJob, version: number) {
-    const file = job.file
-    if (!file && !job.readyToFinalize) return
-    if (job.handle && !job.readyToFinalize) {
+    // Only restore from a persisted handle when we don't already have an in-memory File.
+    if (!job.file && job.handle && !job.readyToFinalize) {
       const source = await restoreUploadFile(job)
       if (version !== generation) return
       if (!source.file) {
-        job.file = undefined
         job.sourceIssue = source.reason
+        job.status = 'paused'
+        await save(job)
         return
       }
       job.file = markRaw(source.file)
     }
+    const file = job.file
+    if (!file && !job.readyToFinalize) return
     if (job.status !== 'queued' || !jobs.value.includes(job)) return
+
     job.status = 'active'
     job.startedAt = performance.now()
     job.startingProgress = job.progress
@@ -552,12 +937,13 @@ export const useUploadStore = defineStore('upload', () => {
     let firstProgress = true
     try {
       if (job.readyToFinalize && job.uploadId) {
+        job.progress = 100
         await completeUpload(job.uploadId, activeController.signal)
       } else {
         await uploadFile(
-          (job.file ?? file) as File,
+          file as File,
           '',
-          job.folderId,
+          normalizeFolderId(job.folderId),
           (progress) => {
             if (version !== generation || job.status !== 'active') return
             // The first callback is confirmed server progress; don't count old bytes.
@@ -569,7 +955,7 @@ export const useUploadStore = defineStore('upload', () => {
             job.progress = progress
             const seconds = (performance.now() - job.startedAt) / 1000
             job.bytesPerSecond =
-              seconds > 0
+              seconds > 0 && progress < 100
                 ? ((Math.max(0, progress - job.startingProgress) / 100) * job.size) / seconds
                 : 0
           },
@@ -596,16 +982,36 @@ export const useUploadStore = defineStore('upload', () => {
         job.handle = undefined
         job.progress = 0
         job.readyToFinalize = false
+        job.message = undefined
+      } else if (isStaleSessionError(error) && job.uploadId && job.file && !job.staleRecovered) {
+        // Recover transparently once when the server session was discarded or changed.
+        job.uploadId = undefined
+        job.progress = 0
+        job.readyToFinalize = false
+        job.staleRecovered = true
+        job.status = 'queued'
+        job.retryAt = 0
+        job.message = 'Restarting upload session…'
+      } else if (isUnreadableFileError(error)) {
+        job.file = undefined
+        job.sourceIssue = 'unavailable'
+        job.status = 'paused'
+        job.message = 'File can no longer be read — select it again to resume.'
       } else if (isTransient(error)) {
         job.retries++
-        job.retryAt = Date.now() + Math.min(30_000, 1500 * 2 ** Math.min(job.retries - 1, 5))
-        job.status = 'queued'
-        job.message = navigator.onLine
-          ? 'Connection interrupted · retrying'
-          : 'Waiting for connection'
+        if (job.retries >= MAX_JOB_RETRIES) {
+          job.status = 'failed'
+          job.message = formatUploadError(error)
+        } else {
+          job.retryAt = Date.now() + Math.min(30_000, 1500 * 2 ** Math.min(job.retries - 1, 5))
+          job.status = 'queued'
+          job.message = navigator.onLine
+            ? `Connection interrupted · retrying (${job.retries}/${MAX_JOB_RETRIES})`
+            : 'Waiting for connection…'
+        }
       } else {
         job.status = 'failed'
-        job.message = errorMessage(error)
+        job.message = formatUploadError(error)
       }
       await save(job)
     } finally {
@@ -619,6 +1025,9 @@ export const useUploadStore = defineStore('upload', () => {
     job.progress = 100
     job.file = undefined
     job.handle = undefined
+    job.message = undefined
+    job.readyToFinalize = false
+    lastCompletedAt.value = Date.now()
     await forget(job)
     onCompleteCallback?.()
   }
@@ -659,22 +1068,165 @@ export const useUploadStore = defineStore('upload', () => {
 
   async function retryTransfer(id: string) {
     const job = jobs.value.find((job) => job.id === id)
-    if (
-      !job ||
-      (!job.file && !job.readyToFinalize) ||
-      !['queued', 'paused', 'failed'].includes(job.status)
-    )
+    if (!job) {
+      const remote = remoteTransfers.value.find((item) => item.id === id)
+      if (remote?.isDevice && remote.uploadId) {
+        try {
+          transfersError.value = null
+          await resumeUpload(remote.uploadId)
+          await fetchPendingTransfers(true)
+        } catch (error) {
+          transfersError.value = formatUploadError(error)
+        }
+      }
       return
+    }
+    if (!['queued', 'paused', 'failed'].includes(job.status)) return
+
+    if (!job.file && !job.readyToFinalize) {
+      if (!job.handle) return
+      const restored = await requestUploadFilePermission(job)
+      if (!restored.file) {
+        job.sourceIssue = restored.reason
+        job.message =
+          restored.reason === 'changed'
+            ? 'File changed · select the original file to resume'
+            : 'File access denied · select the file again'
+        await save(job)
+        return
+      }
+      attachFile(job, restored.file)
+    }
+
     job.status = 'queued'
     job.confirmed = true
     job.message = undefined
     job.retryAt = 0
     job.retries = 0
+    job.staleRecovered = false
     await save(job)
     startWorker()
   }
 
+  async function pauseAllTransfers() {
+    deviceBatchGeneration++
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      timer = undefined
+    }
+    controller?.abort()
+
+    const localToPause = jobs.value.filter(
+      (job) => job.confirmed && (job.status === 'active' || job.status === 'queued'),
+    )
+    for (const job of localToPause) {
+      job.status = 'paused'
+      job.message = undefined
+      job.bytesPerSecond = 0
+    }
+    if (localToPause.length) {
+      await Promise.all(localToPause.map(save))
+    }
+
+    const remoteToPause = remoteTransfers.value.some(
+      (item) => item.isDevice && (item.status === 'active' || item.status === 'queued'),
+    )
+    if (remoteToPause || localToPause.some((job) => job.uploadId)) {
+      await pauseAllUploads().catch((error) => {
+        transfersError.value = formatUploadError(error)
+      })
+      await fetchPendingTransfers(true)
+    }
+  }
+
+  async function resumeAllTransfers() {
+    const localToResume = jobs.value.filter((job) => job.confirmed && job.status === 'paused')
+    const savedJobs: UploadJob[] = []
+    for (const job of localToResume) {
+      if (!job.file && !job.readyToFinalize) {
+        if (!job.handle) continue
+        const restored = await requestUploadFilePermission(job)
+        if (!restored.file) {
+          job.sourceIssue = restored.reason
+          job.message =
+            restored.reason === 'changed'
+              ? 'File changed · select the original file to resume'
+              : 'File access denied · select the file again'
+          savedJobs.push(job)
+          continue
+        }
+        attachFile(job, restored.file)
+      }
+      job.status = 'queued'
+      job.message = undefined
+      job.retryAt = 0
+      job.retries = 0
+      job.staleRecovered = false
+      savedJobs.push(job)
+    }
+    if (savedJobs.length) {
+      await Promise.all(savedJobs.map(save))
+      startWorker()
+    }
+
+    if (remoteTransfers.value.some((item) => item.isDevice && item.status === 'paused')) {
+      try {
+        transfersError.value = null
+        await resumeAllUploads()
+        await fetchPendingTransfers(true)
+      } catch (error) {
+        transfersError.value = formatUploadError(error)
+      }
+    }
+  }
+
+  async function cancelAllTransfers() {
+    deviceBatchGeneration++
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      timer = undefined
+    }
+    controller?.abort()
+
+    const localConfirmed = jobs.value.filter((job) => job.confirmed)
+    jobs.value = jobs.value.filter((job) => !job.confirmed)
+    pendingDeviceItems.value = new Map()
+    const hadRemote = remoteTransfers.value.length > 0
+    const hadLocalUploadId = localConfirmed.some((job) => Boolean(job.uploadId))
+    remoteTransfers.value = []
+    transfersError.value = null
+
+    if (localConfirmed.length) {
+      await Promise.all(localConfirmed.map(forget))
+    }
+
+    if (hadRemote || hadLocalUploadId) {
+      try {
+        await cancelAllUploads()
+      } catch {
+        transfersError.value =
+          'Cleared from this browser. Reconnect and delete saved server uploads to discard their chunks.'
+      }
+    }
+  }
+
+  async function dismissTransfer(id: string) {
+    const job = jobs.value.find((job) => job.id === id)
+    if (job && (job.status === 'complete' || job.status === 'exists')) {
+      jobs.value = jobs.value.filter((item) => item.id !== id)
+      await forget(job)
+      return
+    }
+    await cancelTransfer(id)
+  }
+
   async function cancelTransfer(id: string) {
+    for (const [key, item] of pendingDeviceItems.value.entries()) {
+      if (item.id === id) {
+        deletePendingDeviceItem(key)
+        return
+      }
+    }
     const job = jobs.value.find((job) => job.id === id)
     const uploadId = job?.uploadId ?? remoteTransfers.value.find((item) => item.id === id)?.uploadId
     if (job) {
@@ -683,8 +1235,8 @@ export const useUploadStore = defineStore('upload', () => {
       if (wasActive) controller?.abort()
       await forget(job)
     }
-    remoteTransfers.value = remoteTransfers.value.filter((item) => item.uploadId !== uploadId)
     if (uploadId) {
+      remoteTransfers.value = remoteTransfers.value.filter((item) => item.uploadId !== uploadId)
       try {
         await cancelUpload(uploadId)
       } catch {
@@ -696,14 +1248,16 @@ export const useUploadStore = defineStore('upload', () => {
 
   function orderedWaiting() {
     return [...jobs.value]
-      .filter((job) => job.status === 'queued' || job.status === 'active')
+      .filter((job) => job.confirmed && (job.status === 'queued' || job.status === 'active'))
       .sort((a, b) => a.order - b.order)
   }
 
   function canMoveTransferUp(id: string) {
+    if (sortMode.value !== 'queue') return false
     return orderedWaiting().findIndex((job) => job.id === id) > 0
   }
   function canMoveTransferDown(id: string) {
+    if (sortMode.value !== 'queue') return false
     const queue = orderedWaiting()
     const index = queue.findIndex((job) => job.id === id)
     return index >= 0 && index < queue.length - 1
@@ -729,9 +1283,10 @@ export const useUploadStore = defineStore('upload', () => {
   function toTransfer(job: UploadJob): TransferItemData {
     const needsFile =
       !job.file && !job.readyToFinalize && !['complete', 'exists'].includes(job.status)
-    const status = needsFile ? 'paused' : job.status
+    const status = needsFile && job.status !== 'failed' ? 'paused' : job.status
+    const finalizing = status === 'active' && job.progress >= 100
     const remaining =
-      job.bytesPerSecond > 0
+      !finalizing && job.bytesPerSecond > 0
         ? Math.ceil((job.size * (1 - job.progress / 100)) / job.bytesPerSecond)
         : 0
     return {
@@ -739,10 +1294,15 @@ export const useUploadStore = defineStore('upload', () => {
       uploadId: job.uploadId,
       name: job.name,
       progress: job.progress,
+      size: job.size,
       folderId: job.folderId,
+      queueOrder: job.order,
       status,
+      finalizing,
       needsFile,
+      hasHandle: Boolean(job.handle),
       sizeInfo: formatFileSize(job.size),
+      errorMessage: status === 'failed' ? job.message : undefined,
       canResume:
         job.status === 'paused' ||
         job.status === 'failed' ||
@@ -750,16 +1310,16 @@ export const useUploadStore = defineStore('upload', () => {
       eta: needsFile
         ? job.sourceIssue === 'changed'
           ? 'File changed · select the original'
-          : 'Select the original file to continue'
-        : (job.message ??
-          (status === 'paused'
-            ? 'Paused'
-            : status === 'queued'
-              ? job.confirmed
-                ? 'Waiting'
-                : 'Ready to upload'
-              : job.progress === 100 && status === 'active'
-                ? 'Finalizing'
+          : job.handle
+            ? 'Click Resume to grant file access'
+            : 'Select the original file to continue'
+        : finalizing
+          ? 'Indexing into library…'
+          : (job.message ??
+            (status === 'paused'
+              ? 'Paused'
+              : status === 'queued'
+                ? 'Waiting in queue'
                 : remaining
                   ? formatEta(remaining)
                   : '--')),
@@ -767,41 +1327,62 @@ export const useUploadStore = defineStore('upload', () => {
     }
   }
 
-  function pendingTransfer(upload: PendingUpload): TransferItemData {
+  function pendingTransfer(upload: PendingUpload, queueOrder = 0): TransferItemData {
     const isDevice = Boolean(upload.profile?.startsWith('device:'))
     const fingerprint = isDevice ? upload.profile?.slice('device:'.length) : undefined
     const progress = upload.totalChunks
       ? Math.round((upload.uploadedCount / upload.totalChunks) * 100)
       : 0
+    const status: TransferItemData['status'] = isDevice
+      ? upload.status === 'queued'
+        ? 'queued'
+        : upload.status === 'failed'
+          ? 'failed'
+          : upload.status === 'paused'
+            ? 'paused'
+            : 'active'
+      : upload.status === 'failed'
+        ? 'failed'
+        : 'paused'
+    const finalizing =
+      isDevice &&
+      status === 'active' &&
+      (upload.status === 'assembling' || (upload.totalChunks > 0 && progress >= 100))
     return {
       id: upload.uploadId,
       uploadId: upload.uploadId,
       fingerprint,
       name: upload.filename,
       folderId: upload.folderId,
+      queueOrder,
       progress,
-      sizeInfo: formatFileSize(upload.size),
-      status: isDevice
-        ? upload.status === 'failed'
-          ? 'failed'
-          : upload.status === 'paused'
-            ? 'paused'
-            : 'active'
-        : 'paused',
+      size: upload.size > 0 ? upload.size : undefined,
+      sizeInfo: upload.size > 0 ? formatFileSize(upload.size) : undefined,
+      status,
+      finalizing,
+      isDevice,
       needsFile: !isDevice,
-      eta: isDevice
-        ? upload.status === 'assembling'
-          ? 'Finalizing'
-          : upload.status === 'paused'
-            ? 'Paused'
-            : 'Uploading from device'
-        : 'Select the original file to continue',
+      canResume: isDevice && (status === 'paused' || status === 'failed'),
+      errorMessage: upload.error ? formatUploadError(upload.error) : undefined,
+      eta: finalizing
+        ? 'Indexing into library…'
+        : status === 'failed'
+          ? formatUploadError(upload.error ?? 'Upload failed')
+          : isDevice
+            ? status === 'queued'
+              ? 'Waiting in queue'
+              : upload.status === 'paused'
+                ? 'Paused'
+                : 'Uploading from device'
+            : 'Select the original file to continue',
       speed: '--',
     }
   }
 
   function online() {
-    for (const job of jobs.value) job.retryAt = 0
+    for (const job of jobs.value) {
+      if (job.status === 'queued') job.retryAt = 0
+    }
     startWorker()
   }
   window.addEventListener('online', online)
@@ -815,23 +1396,49 @@ export const useUploadStore = defineStore('upload', () => {
     draftItems,
     transfers,
     visibleTransfers,
+    activeCount,
+    queuedCount,
+    failedCount,
+    completedCount,
+    overallProgress,
+    hasFinishedTransfers,
+    hasPausableTransfers,
+    hasResumableTransfers,
+    hasFailedRetryable,
     loadingTransfers,
     transfersError,
     storageNotice,
     processingUploads,
     rejectedItems,
+    panelOpen,
+    sortMode,
+    setSortMode,
+    cycleSortMode,
+    lastCompletedAt,
     totalBandwidth,
     hasActiveTransfers,
+    openPanel,
+    closePanel,
+    clearRejectedItems,
     initialize,
     enqueue,
+    removeDraft,
+    setDraftFolder,
     clearQueue,
+    clearFinishedTransfers,
+    retryAllFailed,
     fetchPendingTransfers,
     uploadFromDevice,
+    uploadBatchFromDevice,
     deviceUploadFor,
     clearPendingDeviceUploads,
     processAll,
     pauseTransfer,
+    pauseAllTransfers,
+    resumeAllTransfers,
+    dismissTransfer,
     cancelTransfer,
+    cancelAllTransfers,
     retryTransfer,
     reselectTransfers,
     canMoveTransferUp,
@@ -844,10 +1451,6 @@ export const useUploadStore = defineStore('upload', () => {
   }
 })
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Upload failed'
-}
-
 function isExistingUploadError(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 409) return false
   try {
@@ -857,8 +1460,19 @@ function isExistingUploadError(error: unknown): boolean {
   }
 }
 
+function isStaleSessionError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.status === 404) return true
+  if (error.status === 409 && !isExistingUploadError(error)) return true
+  return false
+}
+
+function isUnreadableFileError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'NotReadableError'
+}
+
 function isTransient(error: unknown): boolean {
-  const message = errorMessage(error).toLowerCase()
+  const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase()
   return (
     error instanceof TypeError ||
     (error instanceof ApiError &&
@@ -866,13 +1480,6 @@ function isTransient(error: unknown): boolean {
     message.includes('sqlite_busy') ||
     message.includes('database is locked')
   )
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB'
-  if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
-  return (bytes / 1024 ** 3).toFixed(2) + ' GB'
 }
 
 function formatEta(seconds: number): string {

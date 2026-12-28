@@ -5,6 +5,8 @@ import BottomNav from './components/BottomNav.vue'
 import Sidebar from './components/Sidebar.vue'
 import TopBar from './components/TopBar.vue'
 import UserModal from './components/UserModal.vue'
+import LibraryTransfersPanel from './components/library/LibraryTransfersPanel.vue'
+import UploadStatusPill from './components/uploads/UploadStatusPill.vue'
 import { useAuthStore } from './stores/auth'
 import { useDeviceStore } from './stores/devices'
 import { useUploadStore } from './stores/upload'
@@ -17,6 +19,7 @@ const route = useRoute()
 const showAccountModal = ref(false)
 const isReaderRoute = computed(() => route.path === '/reader')
 const isFullscreen = computed(() => Boolean(route.meta.fullscreen) || isReaderRoute.value)
+const uploadsEnabled = computed(() => Boolean(authStore.user && !authStore.user.lan))
 
 watch(
   () => (authStore.user?.lan ? null : (authStore.user?.id ?? null)),
@@ -72,5 +75,12 @@ watch(
 
       <UserModal :open="showAccountModal" @close="showAccountModal = false" />
     </template>
+
+    <UploadStatusPill v-if="uploadsEnabled && !isFullscreen" :uploadStore="uploadStore" />
+    <LibraryTransfersPanel
+      v-if="uploadsEnabled && uploadStore.panelOpen"
+      :uploadStore="uploadStore"
+      @close="uploadStore.closePanel()"
+    />
   </div>
 </template>

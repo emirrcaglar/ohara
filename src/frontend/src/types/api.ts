@@ -33,6 +33,21 @@ export interface MangaSource {
   online: boolean
 }
 
+export type MediaFormat = 'cbz' | 'epub' | 'pdf'
+
+export function getMediaFormat(item: {
+  format?: string
+  fileExtension?: string
+  fileName?: string
+}): MediaFormat {
+  const f = item.format?.toLowerCase()
+  if (f === 'epub' || f === 'pdf' || f === 'cbz') return f
+  const ext = (item.fileExtension || item.fileName || '').toLowerCase()
+  if (ext.endsWith('.epub')) return 'epub'
+  if (ext.endsWith('.pdf')) return 'pdf'
+  return 'cbz'
+}
+
 export interface MangaRow extends MangaRelease {
   id: number
   folderId: number | null
@@ -40,7 +55,9 @@ export interface MangaRow extends MangaRelease {
   path: string
   pageCount: number
   currentPage: number
+  location?: string
   fileExtension: string
+  format?: MediaFormat
   updatedAt: string | null
   hiddenFromHome?: boolean
   deviceId?: number
@@ -50,7 +67,9 @@ export interface MangaRow extends MangaRelease {
   sources?: MangaSource[]
 }
 
-export type ChapterSummary = Pick<MangaRow, 'id' | 'title' | 'fileName' | 'metadata' | 'pageCount'>
+export type ChapterSummary = Pick<MangaRow, 'id' | 'title' | 'fileName' | 'metadata' | 'pageCount'> & {
+  fileExtension?: string
+}
 
 export interface MangaInfo extends MangaRelease {
   chapters: ChapterSummary[]
@@ -60,6 +79,9 @@ export interface MangaInfo extends MangaRelease {
   path: string
   pageCount: number
   currentPage: number
+  location?: string
+  fileExtension?: string
+  format?: MediaFormat
   pages: MangaPage[]
   deviceName?: string
   online?: boolean

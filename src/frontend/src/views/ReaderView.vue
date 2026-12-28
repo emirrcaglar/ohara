@@ -14,12 +14,13 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '../stores/auth'
 import { usePreferencesStore } from '../stores/preferences'
+import { useUploadStore } from '../stores/upload'
 import DeviceUploadButton from '../components/ui/DeviceUploadButton.vue'
 import { useChapterScroll, type ChapterDirection } from '../composables/useChapterScroll'
 import { useMangaStore } from '../stores/manga'
 import { useTheme } from '../composables/useTheme'
 import { compareManga } from '../utils/mangaMetadata'
-import type { ChapterSummary } from '../types/api'
+import { getMediaFormat, type ChapterSummary, type MediaFormat } from '../types/api'
 import { getMangaPageUrl } from '../api/manga'
 import {
   getLocalDeviceName,
@@ -30,6 +31,8 @@ import {
 import { useReaderSetup } from '../composables/useReaderSetup'
 import { useDesktopReaderZoom } from '../composables/useDesktopReaderZoom'
 import { useReaderScrollPages } from '../composables/useReaderScrollPages'
+import PdfReader from '../components/reader/PdfReader.vue'
+import EpubReader from '../components/reader/EpubReader.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,6 +42,7 @@ const { isLight, toggleTheme } = useTheme()
 
 const authStore = useAuthStore()
 const mangaStore = useMangaStore()
+const uploadStore = useUploadStore()
 const mangaId = computed(() => Number(route.query.manga))
 const totalPages = ref(Number(route.query.total) || 0)
 const chapters = ref<ChapterSummary[]>([])
@@ -50,12 +54,38 @@ const retryingDevice = ref(false)
 const chapterFingerprint = ref(
   mangaStore.items.find((item) => item.id === mangaId.value)?.fingerprint ?? '',
 )
-const infoLoaded = ref(Boolean(chapterFingerprint.value))
+const folderId = ref<number | null>(
+  mangaStore.items.find((item) => item.id === mangaId.value)?.folderId ?? null,
+)
+const backLibraryTarget = computed(() =>
+  folderId.value != null
+    ? { path: '/library', query: { folder: String(folderId.value) } }
+    : '/library',
+)
+const initialLocation = ref(
+  mangaStore.items.find((item) => item.id === mangaId.value)?.location ?? '',
+)
+const detectedFormat = ref<MediaFormat | null>(
+  (() => {
+    const qf = typeof route.query.format === 'string' ? route.query.format.toLowerCase() : ''
+    if (qf === 'cbz' || qf === 'epub' || qf === 'pdf') return qf
+    const fromStore = mangaStore.items.find((item) => item.id === mangaId.value)
+    return fromStore ? getMediaFormat(fromStore) : null
+  })(),
+)
+const infoLoaded = ref(Boolean(chapterFingerprint.value && detectedFormat.value))
 const localReady = ref(isLocalProbeSettled())
+const activeFormat = computed<MediaFormat>(() => detectedFormat.value ?? 'cbz')
+const formatResolved = computed(() => detectedFormat.value !== null || infoLoaded.value)
 const localAndInfoReady = computed(
   () => localReady.value && (mangaId.value >= 0 || infoLoaded.value),
 )
-const readerReady = computed(() => hasLoaded.value && localAndInfoReady.value)
+const cbzLocalReady = computed(
+  () => formatResolved.value && activeFormat.value === 'cbz' && localAndInfoReady.value,
+)
+const readerReady = computed(
+  () => hasLoaded.value && cbzLocalReady.value,
+)
 const isServingLocally = computed(() => hasLocalChapter(chapterFingerprint.value))
 const activeLocalDeviceName = computed(() => getLocalDeviceName() || deviceName.value || 'This PC')
 
@@ -99,7 +129,7 @@ const {
   rightToLeftSwipe: rightToLeftSwipeForManga,
   scrollReadingForManga,
   fingerprint: chapterFingerprint,
-  localReady: localAndInfoReady,
+  localReady: cbzLocalReady,
   router,
   getPageUrl,
 })
@@ -164,6 +194,7 @@ const isRtlProgress = computed(
 )
 
 function handleReaderKeydown(event: KeyboardEvent) {
+  if (activeFormat.value !== 'cbz') return
   if (event.key === 'h' || event.key === 'H') {
     if (isDesktopPointer()) {
       desktopHudActive.value = !desktopHudActive.value
@@ -213,6 +244,9 @@ async function loadMangaInfo() {
     mangaTitleText.value = info.title || info.fileName
     deviceName.value = info.deviceName ?? ''
     if (info.fingerprint) chapterFingerprint.value = info.fingerprint
+    if (info.location) initialLocation.value = info.location
+    folderId.value = info.folderId ?? null
+    detectedFormat.value = getMediaFormat(info)
     deviceOffline.value = info.online === false && !hasLocalChapter(chapterFingerprint.value)
     chapters.value = (info.chapters ?? [])
       .map((chapter) => ({
@@ -265,7 +299,7 @@ async function openChapter(direction: ChapterDirection) {
   try {
     const failure = await router.push({
       path: '/reader',
-      query: { manga: chapter.id, page, total: chapter.pageCount },
+      query: { manga: chapter.id, page, total: chapter.pageCount, format: getMediaFormat(chapter) },
     })
     if (!failure) void mangaStore.updateProgress(chapter.id, page)
   } finally {
@@ -312,6 +346,7 @@ let lastWheelTime = -Infinity
 let lastWheelDirection = 0
 
 function handlePagedWheel(event: WheelEvent) {
+  if (activeFormat.value !== 'cbz') return
   if (scrollReadingForManga.value || event.ctrlKey || event.metaKey || !event.deltaY) return
   if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
   event.preventDefault()
@@ -368,7 +403,7 @@ function handlePagedWheel(event: WheelEvent) {
             />
             <span>{{ retryingDevice ? 'Checking…' : 'Retry' }}</span>
           </button>
-          <RouterLink to="/library" class="btn-secondary">
+          <RouterLink :to="backLibraryTarget" class="btn-secondary">
             <ArrowLeft class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
             <span>Library</span>
           </RouterLink>
@@ -376,6 +411,39 @@ function handlePagedWheel(event: WheelEvent) {
         </div>
       </div>
     </div>
+
+    <!-- Format-specific Readers -->
+    <div v-else-if="!formatResolved" role="status" class="flex flex-1 items-center justify-center bg-canvas font-mono text-xs uppercase tracking-wider text-fg-muted">
+      Loading…
+    </div>
+
+    <PdfReader
+      v-else-if="activeFormat === 'pdf'"
+      :manga-id="mangaId"
+      :title="mangaTitleText"
+      :file-name="mangaTitleText"
+      :fingerprint="chapterFingerprint"
+      :initial-page="Number(route.query.page) || 0"
+      :total-pages="totalPages"
+      :device-name="activeLocalDeviceName"
+      :is-local="isServingLocally"
+      :can-upload-to-server="!authStore.user?.lan && mangaId < 0"
+      :back-to="backLibraryTarget"
+    />
+
+    <EpubReader
+      v-else-if="activeFormat === 'epub'"
+      :manga-id="mangaId"
+      :title="mangaTitleText"
+      :file-name="mangaTitleText"
+      :fingerprint="chapterFingerprint"
+      :initial-page="Number(route.query.page) || 0"
+      :initial-location="initialLocation"
+      :device-name="activeLocalDeviceName"
+      :is-local="isServingLocally"
+      :can-upload-to-server="!authStore.user?.lan && mangaId < 0"
+      :back-to="backLibraryTarget"
+    />
 
     <template v-else>
       <!-- Mobile Paged Mode -->
@@ -546,7 +614,7 @@ function handlePagedWheel(event: WheelEvent) {
         >
           <div class="flex min-w-0 items-center gap-2.5">
             <RouterLink
-              to="/library"
+              :to="backLibraryTarget"
               class="btn-icon h-8 w-8 shrink-0"
               aria-label="Back to library"
               title="Back to library"
@@ -592,6 +660,7 @@ function handlePagedWheel(event: WheelEvent) {
               :fingerprint="chapterFingerprint || undefined"
               :title="mangaTitleText || 'chapter'"
               label="Upload"
+              @open-transfers="uploadStore.openPanel()"
             />
 
             <button

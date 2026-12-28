@@ -105,7 +105,27 @@ func (l *Library) OpenByFingerprint(fingerprint string) (*manga.Archive, error) 
 	return openLocalArchive(archive)
 }
 
-// OpenFileByFingerprint opens the underlying CBZ file for streaming to the server.
+// OpenFile opens the underlying media file for HTTP Range streaming or cover extraction.
+func (l *Library) OpenFile(id int64) (*os.File, fs.FileInfo, string, error) {
+	l.mu.RLock()
+	entry, ok := l.files[id]
+	l.mu.RUnlock()
+	if !ok {
+		return nil, nil, "", fs.ErrNotExist
+	}
+	file, err := entry.root.Open(entry.name)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	info, err := file.Stat()
+	if err != nil || !unchanged(entry.info, info) {
+		file.Close()
+		return nil, nil, "", fs.ErrNotExist
+	}
+	return file, info, filepath.Base(entry.name), nil
+}
+
+// OpenFileByFingerprint opens the underlying media file for streaming to the server or bridge.
 func (l *Library) OpenFileByFingerprint(fingerprint string) (*os.File, fs.FileInfo, string, error) {
 	l.mu.RLock()
 	archive, ok := l.byFingerprint[fingerprint]
@@ -190,7 +210,7 @@ func (l *Library) Scan(ctx context.Context) error {
 				l.warn(name, walkErr)
 				return nil
 			}
-			if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(name), ".cbz") {
+			if !entry.Type().IsRegular() || !manga.IsSupportedFile(name) {
 				return nil
 			}
 			if strings.ContainsAny(entry.Name(), "\\/\x00") || len(entry.Name()) > 1024 {
@@ -309,19 +329,15 @@ func (l *Library) index(ctx context.Context, location fileLocation, info fs.File
 		file.Close()
 		return localFile{}, fs.ErrNotExist
 	}
-	archive, err := manga.OpenFile(file)
+	inspected, err := manga.InspectFile(ctx, file, filename)
 	if err != nil {
 		return localFile{}, err
 	}
-	defer archive.Close()
-	if archive.PageCount == 0 {
+	if inspected.PageCount == 0 {
 		return localFile{}, nil
 	}
-	hash, err := archive.Fingerprint(ctx)
-	if err != nil {
-		return localFile{}, err
-	}
-	fresh, err = file.Stat()
+	hash := inspected.Fingerprint
+	fresh, err = location.root.Lstat(location.name)
 	if err != nil || !unchanged(info, fresh) {
 		return localFile{}, fs.ErrNotExist
 	}
@@ -330,8 +346,8 @@ func (l *Library) index(ctx context.Context, location fileLocation, info fs.File
 		key = filepath.Join("lan-library", hash, filename)
 		known[hash] = key
 	}
-	series, metadata := manga.ParseFilename(filename)
-	id, err := l.database.InsertLANManga(key, archive.Title, archive.PageCount, series, metadata)
+	series, metadata := manga.ParseSeriesMetadata(filename)
+	id, err := l.database.InsertLANManga(key, inspected.Title, inspected.PageCount, series, metadata)
 	if err != nil {
 		return localFile{}, err
 	}
@@ -340,8 +356,8 @@ func (l *Library) index(ctx context.Context, location fileLocation, info fs.File
 		info:         info,
 		id:           id,
 		fingerprint:  hash,
-		pageCount:    archive.PageCount,
-		title:        archive.Title,
+		pageCount:    inspected.PageCount,
+		title:        inspected.Title,
 	}, nil
 }
 

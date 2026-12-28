@@ -2,12 +2,12 @@
 import { computed, ref } from 'vue'
 import { ChevronRight, FolderOpen, Laptop, Search, Upload, WifiOff, X } from 'lucide-vue-next'
 import { RouterLink } from 'vue-router'
-import { uploadAccept } from '../utils/uploadFiles'
+import { droppedUploadFiles } from '../utils/uploadFiles'
 import VaultHeader from '../components/VaultHeader.vue'
 import FolderCard from '../components/FolderCard.vue'
 import VaultCard from '../components/VaultCard.vue'
 import LibraryMoveDialog from '../components/library/LibraryMoveDialog.vue'
-import LibraryTransfersPanel from '../components/library/LibraryTransfersPanel.vue'
+import LibraryUploadModal from '../components/library/LibraryUploadModal.vue'
 
 import { getMangaCoverUrl } from '../api/manga'
 import { useLibraryView } from '../composables/useLibraryView'
@@ -21,6 +21,8 @@ const {
   searchQuery,
   sourceFilter,
   sourceCounts,
+  formatFilter,
+  formatCounts,
   activeSourceLabel,
   devices,
   offlineNotice,
@@ -33,9 +35,7 @@ const {
   showFolderDialog,
   showRenameFolderDialog,
   showDeleteFolderDialog,
-  showTransfersPanel,
   showMoveDialog,
-  fileInputRef,
   newFolderInputRef,
   renameFolderInputRef,
   newFolderName,
@@ -81,13 +81,51 @@ const {
   renameFolderFromDialog,
   deleteFromFolderDialog,
   openTransfersPanel,
-  closeTransfersPanel,
-  handleFileInputChange,
+  handleFilesDropped,
   rejectUploadQueue,
   processAll,
 } = useLibraryView()
 
 const deviceUploadError = ref<string | null>(null)
+const isDraggingFiles = ref(false)
+let dragDepth = 0
+
+function eventHasFiles(event: DragEvent): boolean {
+  return Boolean(!localLibrary.value && event.dataTransfer?.types?.includes('Files'))
+}
+
+function handlePageDragEnter(event: DragEvent) {
+  if (!eventHasFiles(event)) return
+  dragDepth++
+  isDraggingFiles.value = true
+}
+
+function handlePageDragOver(event: DragEvent) {
+  if (!eventHasFiles(event)) return
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+function handlePageDragLeave(event: DragEvent) {
+  if (!eventHasFiles(event)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) isDraggingFiles.value = false
+}
+
+async function handlePageDrop(event: DragEvent) {
+  dragDepth = 0
+  isDraggingFiles.value = false
+  if (!eventHasFiles(event)) return
+  const files = await droppedUploadFiles(event.dataTransfer)
+  await handleFilesDropped(files)
+}
+
+const activeUploadDefaultFolderId = computed(() =>
+  currentFolder.value && currentFolder.value.id > 0 ? currentFolder.value.id : null,
+)
+
+const dropDestinationLabel = computed(() =>
+  currentFolder.value && currentFolder.value.id > 0 ? currentFolder.value.name : 'Library (root)',
+)
 
 const activeTransferCount = computed(
   () =>
@@ -120,14 +158,8 @@ const uploadableCurrentChapters = computed(() =>
 async function uploadDeviceBatch(items: MangaRow[], folderId: number | null) {
   if (!items.length) return
   deviceUploadError.value = null
-  try {
-    for (const item of items) {
-      await uploadStore.uploadFromDevice(item.id, item.fingerprint, folderId)
-    }
-    openTransfersPanel()
-  } catch (err) {
-    deviceUploadError.value = err instanceof Error ? err.message : 'Unable to start upload from device.'
-  }
+  const err = await uploadStore.uploadBatchFromDevice(items, folderId)
+  if (err) deviceUploadError.value = err
 }
 
 function handleUploadFolder(folder: Folder) {
@@ -141,7 +173,27 @@ function handleUploadCurrentFolder() {
 </script>
 
 <template>
-  <div class="flex h-full flex-col">
+  <div
+    class="relative flex h-full flex-col"
+    @dragenter.prevent="handlePageDragEnter"
+    @dragover.prevent="handlePageDragOver"
+    @dragleave.prevent="handlePageDragLeave"
+    @drop.prevent="handlePageDrop"
+  >
+    <div
+      v-if="isDraggingFiles"
+      class="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-canvas/85 p-6 backdrop-blur-[2px]"
+      aria-hidden="true"
+    >
+      <div class="press-frame flex max-w-md flex-col items-center gap-3 border-dashed border-accent px-8 py-10 text-center">
+        <Upload class="h-8 w-8 text-accent" :stroke-width="2" />
+        <p class="font-display text-lg font-bold uppercase text-fg">Drop files to upload</p>
+        <p class="font-mono text-xs text-fg-muted">
+          CBZ, EPUB, or PDF → <strong class="text-fg">{{ dropDestinationLabel }}</strong>
+        </p>
+      </div>
+    </div>
+
     <main ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8">
       <div class="mx-auto max-w-6xl pb-8">
         <nav
@@ -188,30 +240,56 @@ function handleUploadCurrentFolder() {
           @open-transfers="openTransfersPanel"
         />
 
-        <!-- Search & Source Filters -->
+        <!-- Search, Format Tabs & Source Filters -->
         <div class="mb-6 flex flex-col gap-3">
-          <div class="relative flex items-center">
-            <Search
-              class="pointer-events-none absolute left-3 h-4 w-4 text-fg-subtle"
-              :stroke-width="2"
-              aria-hidden="true"
-            />
-            <input
-              v-model="searchQuery"
-              type="search"
-              aria-label="Search this folder"
-              placeholder="Search this folder…"
-              class="input-field pl-9 pr-9 font-mono text-xs"
-            />
-            <button
-              v-if="searchQuery"
-              type="button"
-              class="btn-icon absolute right-1.5 h-7 w-7"
-              aria-label="Clear search"
-              @click="clearFilters"
+          <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div class="relative flex min-w-0 flex-1 items-center">
+              <Search
+                class="pointer-events-none absolute left-3 h-4 w-4 text-fg-subtle"
+                :stroke-width="2"
+                aria-hidden="true"
+              />
+              <input
+                v-model="searchQuery"
+                type="search"
+                aria-label="Search this folder"
+                placeholder="Search this folder…"
+                class="input-field pl-9 pr-9 font-mono text-xs"
+              />
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="btn-icon absolute right-1.5 h-7 w-7"
+                aria-label="Clear search"
+                @click="searchQuery = ''"
+              >
+                <X class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Filter library by format"
+              class="inline-flex shrink-0 items-center self-start overflow-x-auto rounded-[2px] border border-line-strong bg-surface p-0.5 sm:self-auto"
             >
-              <X class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-            </button>
+              <button
+                v-for="tab in (['all', 'cbz', 'epub', 'pdf'] as const)"
+                :key="tab"
+                type="button"
+                role="tab"
+                :aria-selected="formatFilter === tab"
+                class="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-[1px] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors"
+                :class="
+                  formatFilter === tab
+                    ? 'bg-accent text-accent-fg'
+                    : 'text-fg-muted hover:bg-elevated hover:text-fg'
+                "
+                @click="formatFilter = tab"
+              >
+                <span>{{ tab === 'all' ? 'All' : tab.toUpperCase() }}</span>
+                <span class="opacity-75 tabular-nums">{{ formatCounts[tab] }}</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -421,36 +499,45 @@ function handleUploadCurrentFolder() {
               <FolderOpen class="h-5 w-5" :stroke-width="2" aria-hidden="true" />
             </div>
 
-            <template v-if="searchQuery || sourceFilter !== 'all'">
+            <template v-if="searchQuery || sourceFilter !== 'all' || formatFilter !== 'all'">
               <h2 class="font-display text-lg font-bold uppercase text-fg">No matching items</h2>
               <p class="mx-auto mt-1.5 max-w-sm text-sm text-fg-muted">
-                <template v-if="sourceFilter !== 'all' && !searchQuery">
-                  No chapters from <strong class="text-fg">{{ activeSourceLabel }}</strong> in this
+                <template v-if="formatFilter !== 'all' && !searchQuery && sourceFilter === 'all'">
+                  No <strong class="text-fg">{{ formatFilter.toUpperCase() }}</strong> files in this
                   folder.
                 </template>
+                <template v-else-if="sourceFilter !== 'all' && !searchQuery">
+                  No items from <strong class="text-fg">{{ activeSourceLabel }}</strong> match the
+                  active filters.
+                </template>
                 <template v-else>
-                  Try another search or reset your source filter.
+                  Try another search or reset your active filters.
                 </template>
               </p>
               <button type="button" class="btn-secondary mt-5" @click="clearFilters">
-                Show all sources
+                Reset filters
               </button>
             </template>
 
             <template v-else-if="localLibrary">
-              <h2 class="font-display text-lg font-bold uppercase text-fg">No local manga here</h2>
+              <h2 class="font-display text-lg font-bold uppercase text-fg">No local files here</h2>
               <p class="mx-auto mt-1.5 max-w-sm text-sm text-fg-muted">
-                Add CBZ files to a shared folder on the PC, then refresh after the next scan.
+                Add CBZ, EPUB, or PDF files to a shared folder on the PC, then refresh after the next scan.
               </p>
             </template>
 
             <template v-else>
               <h2 class="font-display text-lg font-bold uppercase text-fg">Library empty</h2>
               <p class="mx-auto mt-1.5 max-w-sm text-sm text-fg-muted">
-                Upload CBZ archives to this server or connect your PC to stream local folders.
+                Upload CBZ, EPUB, or PDF files to this server or connect your PC to stream local folders.
               </p>
               <div class="mt-6 flex flex-wrap justify-center gap-2.5">
-                <button type="button" class="btn-primary" @click="openFilePicker">
+                <button
+                  v-if="(currentFolder?.id ?? 0) >= 0"
+                  type="button"
+                  class="btn-primary"
+                  @click="openFilePicker"
+                >
                   <Upload class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
                   <span>Upload files</span>
                 </button>
@@ -464,71 +551,15 @@ function handleUploadCurrentFolder() {
         </div>
       </div>
 
-      <input
-        ref="fileInputRef"
-        class="hidden"
-        type="file"
-        multiple
-        :accept="uploadAccept"
-        @change="handleFileInputChange"
+      <LibraryUploadModal
+        v-if="showUploadDialog"
+        :uploadStore="uploadStore"
+        :folders="folderStore.allFolders"
+        :default-folder-id="activeUploadDefaultFolderId"
+        :folder-name="folderName"
+        @close="rejectUploadQueue"
+        @start="processAll"
       />
-
-      <!-- Upload Confirmation Modal -->
-      <Teleport to="body">
-        <div
-          v-if="showUploadDialog"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm upload"
-          @click.self="rejectUploadQueue"
-        >
-          <div class="press-frame w-full max-w-md p-5">
-            <div class="flex items-center justify-between gap-2 border-b-2 border-line-strong pb-3">
-              <h3 class="font-display text-base font-bold uppercase text-fg">Ready to upload</h3>
-              <span class="font-mono text-xs font-bold text-accent tabular-nums">
-                {{ String(uploadStore.draftItems.length).padStart(2, '0') }} FILES
-              </span>
-            </div>
-
-            <ul
-              v-if="uploadStore.draftItems.length"
-              class="mt-3 max-h-56 divide-y divide-line overflow-y-auto rounded-[2px] border border-line bg-elevated"
-            >
-              <li
-                v-for="item in uploadStore.draftItems"
-                :key="item.id"
-                class="flex items-center justify-between gap-2 px-3 py-2 font-mono text-xs text-fg"
-                :title="item.name"
-              >
-                <span class="truncate">{{ item.name }}</span>
-                <span v-if="item.status === 'exists'" class="shrink-0 text-[10px] uppercase text-fg-muted">
-                  Exists
-                </span>
-              </li>
-            </ul>
-
-            <p
-              v-if="uploadStore.rejectedItems.length > 0"
-              class="mt-3 rounded-[2px] border border-danger bg-danger-soft px-3 py-2 font-mono text-xs text-danger"
-            >
-              Skipped: {{ uploadStore.rejectedItems.join(', ') }}
-            </p>
-
-            <div class="mt-5 flex justify-end gap-2">
-              <button class="btn-ghost" type="button" @click="rejectUploadQueue">Cancel</button>
-              <button
-                v-if="uploadStore.draftItems.length"
-                class="btn-primary"
-                type="button"
-                @click="processAll"
-              >
-                Start upload
-              </button>
-            </div>
-          </div>
-        </div>
-      </Teleport>
 
       <!-- New Folder Modal -->
       <Teleport to="body">
@@ -701,12 +732,6 @@ function handleUploadCurrentFolder() {
         @close="closeMoveDialog"
         @selectDestination="selectMoveDestination"
         @toggleBreadcrumb="toggleBreadcrumb"
-      />
-
-      <LibraryTransfersPanel
-        v-if="showTransfersPanel"
-        :uploadStore="uploadStore"
-        @close="closeTransfersPanel"
       />
     </main>
   </div>

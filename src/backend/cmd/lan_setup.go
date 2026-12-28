@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"ohara/src/internal/lanlibrary"
+	"ohara/src/internal/media/manga"
 	webui "ohara/src/ui"
 )
 
@@ -478,9 +479,10 @@ func serveLANBridge(w http.ResponseWriter, r *http.Request, origin string, bridg
 	}
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Add("Vary", "Origin")
+	w.Header().Set("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, Content-Length, Content-Type")
 	if r.Method == http.MethodOptions {
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
-		w.Header().Set("Access-Control-Allow-Headers", "X-Ohara-LAN")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST")
+		w.Header().Set("Access-Control-Allow-Headers", "X-Ohara-LAN, Range")
 		w.Header().Set("Access-Control-Allow-Private-Network", "true")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		w.WriteHeader(http.StatusNoContent)
@@ -528,6 +530,7 @@ func (ui *lanSetupUI) setupAPI(mux *http.ServeMux, prefix, origin string, shutdo
 	mux.HandleFunc("POST "+prefix+"rescan", ui.handleRescan)
 	mux.HandleFunc("GET "+prefix+"catalog", ui.handleLocalCatalog)
 	mux.HandleFunc("GET "+prefix+"page/{fingerprint}/{page}", ui.handleLocalPage)
+	mux.HandleFunc("GET "+prefix+"file/{fingerprint}", ui.handleLocalFile)
 }
 
 func (ui *lanSetupUI) handleRescan(w http.ResponseWriter, _ *http.Request) {
@@ -586,6 +589,35 @@ func (ui *lanSetupUI) handleLocalPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid page number", http.StatusBadRequest)
 		return
 	}
+	if file, _, filename, openErr := lib.OpenFileByFingerprint(fingerprint); openErr == nil {
+		format := manga.FormatForPath(filename)
+		if format == manga.FormatEPUB {
+			if pageIndex != 0 {
+				file.Close()
+				http.NotFound(w, r)
+				return
+			}
+			data, contentType, err := manga.ExtractEPUBCoverFile(file)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("Cache-Control", "private, max-age=3600, no-transform")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(data)
+			}
+			return
+		}
+		if format == manga.FormatPDF {
+			file.Close()
+			http.NotFound(w, r)
+			return
+		}
+		file.Close()
+	}
+
 	archive, err := lib.OpenByFingerprint(fingerprint)
 	if err != nil {
 		http.NotFound(w, r)
@@ -621,6 +653,36 @@ func (ui *lanSetupUI) handleLocalPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.Copy(w, reader)
+}
+
+func (ui *lanSetupUI) handleLocalFile(w http.ResponseWriter, r *http.Request) {
+	ui.mu.Lock()
+	lib := ui.library
+	ui.mu.Unlock()
+	if lib == nil {
+		http.NotFound(w, r)
+		return
+	}
+	fingerprint := r.PathValue("fingerprint")
+	if len(fingerprint) != 64 || fingerprint != strings.ToLower(fingerprint) {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	file, info, filename, err := lib.OpenFileByFingerprint(fingerprint)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", manga.ContentTypeForFormat(manga.FormatForPath(filename)))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, max-age=3600, no-transform")
+	w.Header().Set("Content-Disposition", "inline")
+	http.ServeContent(w, r, filename, info.ModTime(), file)
 }
 
 func (ui *lanSetupUI) handleAutoStart(w http.ResponseWriter, r *http.Request) {

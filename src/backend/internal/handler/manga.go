@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +28,7 @@ type MangaHandler struct {
 	Covers         *covers.Cache
 	Hub            *devicesync.Hub
 	OpenLANArchive func(int64) (*manga.Archive, error)
+	OpenLANFile    func(int64) (*os.File, fs.FileInfo, string, error)
 }
 
 type MangaSource struct {
@@ -81,9 +84,11 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 			ParserVersion:  m.ParserVersion,
 			PageCount:      m.PageCount,
 			CurrentPage:    page,
+			Location:       m.Location,
 			UpdatedAt:      m.UpdatedAt,
 			HiddenFromHome: m.HiddenFromHome,
 			FileExtension:  filepath.Ext(m.Path),
+			Format:         manga.FormatForPath(m.Path),
 		}
 		if h.Hub != nil {
 			item.Online = &onlineTrue
@@ -189,9 +194,11 @@ func (h *MangaHandler) HandleMangaList(w http.ResponseWriter, r *http.Request) {
 					ParserVersion:  best.ParserVersion,
 					PageCount:      best.PageCount,
 					CurrentPage:    page,
+					Location:       best.Location,
 					UpdatedAt:      best.UpdatedAt,
 					HiddenFromHome: best.HiddenFromHome,
 					FileExtension:  filepath.Ext(best.Filename),
+					Format:         manga.FormatForPath(best.Filename),
 					DeviceID:       &devID,
 					DeviceName:     best.DeviceName,
 					Online:         &isOnline,
@@ -221,7 +228,9 @@ type MangaResponse struct {
 	Title          string          `json:"title"`
 	PageCount      int             `json:"pageCount"`
 	CurrentPage    int             `json:"currentPage"`
+	Location       string          `json:"location,omitempty"`
 	FileExtension  string          `json:"fileExtension"`
+	Format         string          `json:"format"`
 	UpdatedAt      *time.Time      `json:"updatedAt"`
 	HiddenFromHome bool            `json:"hiddenFromHome,omitempty"`
 	DeviceID       *int64          `json:"deviceId,omitempty"`
@@ -426,7 +435,306 @@ func (h *MangaHandler) HandleMangaCover(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	h.serveMangaPage(w, r, m, 0, "private, no-store, no-transform")
+	format := manga.FormatForPath(m.Path)
+	switch format {
+	case manga.FormatCBZ:
+		h.serveMangaPage(w, r, m, 0, "private, no-store, no-transform")
+	case manga.FormatEPUB:
+		var (
+			raw         []byte
+			contentType string
+			err         error
+		)
+		if h.OpenLANFile != nil {
+			file, _, _, openErr := h.OpenLANFile(m.ID)
+			if openErr != nil {
+				http.Error(w, "Cover not found", http.StatusNotFound)
+				return
+			}
+			raw, contentType, err = manga.ExtractEPUBCoverFile(file)
+		} else {
+			raw, contentType, err = manga.ExtractEPUBCover(m.Path)
+		}
+		if err != nil {
+			http.Error(w, "Cover not found", http.StatusNotFound)
+			return
+		}
+		if h.Covers != nil {
+			if thumb, saveErr := h.Covers.SaveCover(m.Path, raw); saveErr == nil {
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Cache-Control", "private, no-cache, no-transform")
+				w.Header().Set("X-Ohara-Representation", "compressed")
+				w.Header().Set("Content-Length", strconv.Itoa(len(thumb)))
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(thumb)
+				}
+				return
+			}
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "private, no-store, no-transform")
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(raw)
+		}
+	default:
+		// PDFs show a typographic cover until pdf.js uploads page 1 via PUT /api/manga/{id}/cover.
+		http.Error(w, "Cover not found", http.StatusNotFound)
+	}
+}
+
+func (h *MangaHandler) HandleMangaCoverUpload(w http.ResponseWriter, r *http.Request) {
+	if h.Covers == nil {
+		http.Error(w, "Cover cache unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id == 0 {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	const maxCoverUploadBytes = 2 << 20
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCoverUploadBytes))
+	if err != nil || len(raw) == 0 {
+		http.Error(w, "Invalid cover image", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if _, err := h.Covers.SaveDeviceCover(dm.Fingerprint, raw); err != nil {
+			http.Error(w, "Invalid cover image", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	m, status, err := h.mangaByID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	if _, err := h.Covers.SaveCover(m.Path, raw); err != nil {
+		http.Error(w, "Invalid cover image", http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *MangaHandler) fetchDeviceFileRange(ctx context.Context, userID int64, dm *db.DeviceMangaRow, offset, length int64) (devicesync.FileRangeResult, int, error) {
+	if h.Hub == nil {
+		return devicesync.FileRangeResult{}, http.StatusServiceUnavailable, devicesync.ErrDeviceOffline
+	}
+	candidates := []int64{dm.DeviceID}
+	if others, err := h.DB.DeviceIDsForFingerprint(userID, dm.Fingerprint); err == nil {
+		for _, id := range others {
+			if id != dm.DeviceID {
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	var lastErr error
+	for _, devID := range candidates {
+		if !h.Hub.IsOnline(devID) {
+			continue
+		}
+		res, err := h.Hub.FetchFileRange(ctx, devID, dm.Fingerprint, offset, length)
+		if err != nil {
+			lastErr = err
+			if errors.Is(err, devicesync.ErrDeviceOffline) {
+				continue
+			}
+			if errors.Is(err, devicesync.ErrRequestTimedOut) {
+				return devicesync.FileRangeResult{}, http.StatusGatewayTimeout, err
+			}
+			return devicesync.FileRangeResult{}, http.StatusBadGateway, err
+		}
+		if res.Status != http.StatusOK {
+			if res.Status == http.StatusNotFound && len(candidates) > 1 {
+				lastErr = fmt.Errorf("%s", res.Error)
+				continue
+			}
+			return res, res.Status, fmt.Errorf("%s", res.Error)
+		}
+		return res, http.StatusOK, nil
+	}
+	if lastErr != nil {
+		return devicesync.FileRangeResult{}, http.StatusServiceUnavailable, lastErr
+	}
+	return devicesync.FileRangeResult{}, http.StatusServiceUnavailable, devicesync.ErrDeviceOffline
+}
+
+func parseByteRange(header string, totalSize int64) (start, end int64, hasRange bool, err error) {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0, totalSize - 1, false, nil
+	}
+	spec, ok := strings.CutPrefix(header, "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return 0, 0, false, fmt.Errorf("unsupported range")
+	}
+	startStr, endStr, found := strings.Cut(strings.TrimSpace(spec), "-")
+	if !found {
+		return 0, 0, false, fmt.Errorf("invalid range")
+	}
+	if startStr == "" {
+		suffix, parseErr := strconv.ParseInt(endStr, 10, 64)
+		if parseErr != nil || suffix <= 0 {
+			return 0, 0, false, fmt.Errorf("invalid suffix range")
+		}
+		if suffix > totalSize {
+			suffix = totalSize
+		}
+		return totalSize - suffix, totalSize - 1, true, nil
+	}
+	s, parseErr := strconv.ParseInt(startStr, 10, 64)
+	if parseErr != nil || s < 0 || s >= totalSize {
+		return 0, 0, false, fmt.Errorf("range start out of bounds")
+	}
+	e := totalSize - 1
+	if endStr != "" {
+		parsedEnd, endErr := strconv.ParseInt(endStr, 10, 64)
+		if endErr != nil || parsedEnd < s {
+			return 0, 0, false, fmt.Errorf("invalid range end")
+		}
+		if parsedEnd < e {
+			e = parsedEnd
+		}
+	}
+	return s, e, true, nil
+}
+
+func (h *MangaHandler) HandleMangaFile(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if id < 0 {
+		dm, status, err := h.deviceMangaByID(r, id)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		user := GetUser(r.Context())
+		meta, status, err := h.fetchDeviceFileRange(r.Context(), user.ID, dm, 0, 0)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		totalSize := meta.TotalSize
+		contentType := meta.ContentType
+		if contentType == "" {
+			contentType = manga.ContentTypeForFormat(manga.FormatForPath(dm.Filename))
+		}
+
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Cache-Control", "private, no-transform")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", "inline")
+
+		rangeHeader := r.Header.Get("Range")
+		if r.Method == http.MethodHead && rangeHeader == "" {
+			w.Header().Set("Content-Length", strconv.FormatInt(totalSize, 10))
+			return
+		}
+		if totalSize == 0 {
+			w.Header().Set("Content-Length", "0")
+			return
+		}
+		start, end, hasRange, rangeErr := parseByteRange(rangeHeader, totalSize)
+		if rangeErr != nil {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", totalSize))
+			http.Error(w, "Requested Range Not Satisfiable", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		length := end - start + 1
+		w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+		if hasRange {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, totalSize))
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		if r.Method == http.MethodHead {
+			return
+		}
+
+		flusher, canFlush := w.(http.Flusher)
+		maxChunk := devicesync.MaxFileChunkBytes()
+		pos := start
+		remaining := length
+		for remaining > 0 {
+			if r.Context().Err() != nil {
+				return
+			}
+			want := min(remaining, maxChunk)
+			chunk, _, err := h.fetchDeviceFileRange(r.Context(), user.ID, dm, pos, want)
+			if err != nil {
+				return
+			}
+			if len(chunk.Data) == 0 {
+				return
+			}
+			if _, err := w.Write(chunk.Data); err != nil {
+				return
+			}
+			if canFlush {
+				flusher.Flush()
+			}
+			pos += int64(len(chunk.Data))
+			remaining -= int64(len(chunk.Data))
+		}
+		return
+	}
+
+	m, status, err := h.mangaByID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+
+	var (
+		file *os.File
+		info fs.FileInfo
+		name string
+	)
+	if h.OpenLANFile != nil {
+		file, info, name, err = h.OpenLANFile(m.ID)
+	} else {
+		file, err = os.Open(m.Path)
+		if err == nil {
+			info, err = file.Stat()
+			name = filepath.Base(m.Path)
+		}
+	}
+	if err != nil {
+		if file != nil {
+			file.Close()
+		}
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+	if !info.Mode().IsRegular() {
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+
+	format := manga.FormatForPath(name)
+	w.Header().Set("Content-Type", manga.ContentTypeForFormat(format))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, no-transform")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", "inline")
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 func (h *MangaHandler) openArchive(m *db.MangaRow) (*manga.Archive, error) {
@@ -437,6 +745,9 @@ func (h *MangaHandler) openArchive(m *db.MangaRow) (*manga.Archive, error) {
 }
 
 func (h *MangaHandler) displayPage(m *db.MangaRow, storedPage int) int {
+	if manga.FormatForPath(m.Path) != manga.FormatCBZ {
+		return storedPage
+	}
 	archive, err := h.openArchive(m)
 	if err != nil {
 		return storedPage
@@ -545,6 +856,25 @@ func (h *MangaHandler) HandleMangaUpload(w http.ResponseWriter, r *http.Request)
 	}
 
 	user := GetUser(r.Context())
+	fileName, err := sanitizeUploadFileName(dm.Filename)
+	if err != nil {
+		http.Error(w, "Invalid filename", http.StatusBadRequest)
+		return
+	}
+	profile := "device:" + dm.Fingerprint
+	if existing, err := h.DB.FindPendingDeviceUploadSession(user.ID, profile); err == nil && existing != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"ok":          true,
+			"uploadId":    existing.ID,
+			"fingerprint": dm.Fingerprint,
+			"filename":    existing.Filename,
+			"status":      existing.Status,
+			"folderId":    existing.FolderID,
+		})
+		return
+	}
+
 	candidates := []int64{dm.DeviceID}
 	if others, err := h.DB.DeviceIDsForFingerprint(user.ID, dm.Fingerprint); err == nil {
 		for _, devID := range others {
@@ -553,19 +883,52 @@ func (h *MangaHandler) HandleMangaUpload(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
+	onlineCandidates := make([]int64, 0, len(candidates))
 	for _, devID := range candidates {
-		if !h.Hub.IsOnline(devID) {
-			continue
+		if h.Hub.IsOnline(devID) {
+			onlineCandidates = append(onlineCandidates, devID)
 		}
-		if err := h.Hub.RequestUpload(devID, dm.Fingerprint, folderID); err == nil {
+	}
+	if len(onlineCandidates) == 0 {
+		http.Error(w, fmt.Sprintf("%s is currently offline", dm.DeviceName), http.StatusServiceUnavailable)
+		return
+	}
+
+	uploadID, err := newUploadID()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := h.DB.CreateUploadSession(db.UploadSession{
+		ID:          uploadID,
+		UserID:      user.ID,
+		Filename:    fileName,
+		Size:        0,
+		Profile:     profile,
+		ChunkSize:   DefaultUploadChunkSize,
+		TotalChunks: 0,
+		Status:      db.UploadStatusQueued,
+		FolderID:    folderID,
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	for _, devID := range onlineCandidates {
+		if err := h.Hub.RequestUpload(devID, dm.Fingerprint, folderID, uploadID); err == nil {
+			h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
 			writeJSON(w, http.StatusAccepted, map[string]any{
 				"ok":          true,
+				"uploadId":    uploadID,
 				"fingerprint": dm.Fingerprint,
-				"filename":    dm.Filename,
+				"filename":    fileName,
+				"status":      db.UploadStatusQueued,
+				"folderId":    folderID,
 			})
 			return
 		}
 	}
+	_ = h.DB.CancelUploadSession(uploadID)
 	http.Error(w, fmt.Sprintf("%s is currently offline", dm.DeviceName), http.StatusServiceUnavailable)
 }
 
@@ -607,18 +970,39 @@ func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Invalid page number", http.StatusBadRequest)
 		return
 	}
+
+	var body struct {
+		Location  string `json:"location"`
+		PageCount int    `json:"pageCount"`
+	}
+	if r.Body != nil {
+		if decErr := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); decErr != nil && !errors.Is(decErr, io.EOF) {
+			http.Error(w, "Invalid progress payload", http.StatusBadRequest)
+			return
+		}
+	}
+	location := strings.TrimSpace(body.Location)
+
 	if id < 0 {
 		dm, status, err := h.deviceMangaByID(r, id)
 		if err != nil {
 			http.Error(w, err.Error(), status)
 			return
 		}
-		if pageIndex >= dm.PageCount {
+		format := manga.FormatForPath(dm.Filename)
+		effectivePageCount := dm.PageCount
+		if body.PageCount > 0 && format == manga.FormatPDF && body.PageCount != dm.PageCount {
+			if err := h.DB.UpdateDeviceMangaPageCount(dm.Fingerprint, body.PageCount); err == nil {
+				dm.PageCount = body.PageCount
+				effectivePageCount = body.PageCount
+			}
+		}
+		if pageIndex >= effectivePageCount && !(format == manga.FormatEPUB && pageIndex <= 100) {
 			http.Error(w, "Invalid page number", http.StatusBadRequest)
 			return
 		}
 		user := GetUser(r.Context())
-		if err := h.DB.UpsertDeviceMangaProgress(user.ID, dm, pageIndex); err != nil {
+		if err := h.DB.UpsertDeviceMangaProgressWithLocation(user.ID, dm, pageIndex, location); err != nil {
 			http.Error(w, "Failed to save progress", http.StatusInternalServerError)
 			return
 		}
@@ -632,21 +1016,31 @@ func (h *MangaHandler) HandleMangaProgress(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if h.OpenLANArchive != nil && pageIndex >= m.PageCount {
+	format := manga.FormatForPath(m.Path)
+	effectivePageCount := m.PageCount
+	if body.PageCount > 0 && format == manga.FormatPDF && body.PageCount != m.PageCount {
+		if err := h.DB.UpdateMangaPageCount(m.ID, body.PageCount); err == nil {
+			m.PageCount = body.PageCount
+			effectivePageCount = body.PageCount
+		}
+	}
+	if h.OpenLANArchive != nil && pageIndex >= effectivePageCount && !(format == manga.FormatEPUB && pageIndex <= 100) {
 		http.Error(w, "Invalid page number", http.StatusBadRequest)
 		return
 	}
 
 	user := GetUser(r.Context())
 	storedPage := pageIndex
-	if archive, err := h.openArchive(m); err == nil {
-		storedPage = archive.StoredPage(pageIndex)
-		archive.Close()
-	} else if h.OpenLANArchive != nil {
-		http.NotFound(w, r)
-		return
+	if format == manga.FormatCBZ {
+		if archive, err := h.openArchive(m); err == nil {
+			storedPage = archive.StoredPage(pageIndex)
+			archive.Close()
+		} else if h.OpenLANArchive != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
-	if err := h.DB.UpsertMangaProgress(user.ID, m.ID, storedPage); err != nil {
+	if err := h.DB.UpsertMangaProgressWithLocation(user.ID, m.ID, storedPage, location); err != nil {
 		if h.Log != nil {
 			h.Log.Error("[manga] progress save failed manga=%d page=%d err=%v", m.ID, pageIndex, err)
 		}
@@ -738,11 +1132,14 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 			Title:         dm.Title,
 			SeriesTitle:   dm.SeriesTitle,
 			FileName:      dm.Filename,
+			FileExtension: filepath.Ext(dm.Filename),
+			Format:        manga.FormatForPath(dm.Filename),
 			Metadata:      dm.Metadata,
 			ParserVersion: dm.ParserVersion,
 			Path:          dm.Filename,
 			PageCount:     dm.PageCount,
 			CurrentPage:   page,
+			Location:      dm.Location,
 			DeviceName:    dm.DeviceName,
 			Online:        &online,
 			Fingerprint:   dm.Fingerprint,
@@ -762,8 +1159,9 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := 0
+	location := ""
 	if user := GetUser(r.Context()); user != nil {
-		page, err = h.readingPage(user.ID, m)
+		page, location, err = h.readingState(user.ID, m)
 		if err != nil {
 			http.Error(w, "Failed to fetch progress", http.StatusInternalServerError)
 			return
@@ -781,11 +1179,14 @@ func (h *MangaHandler) HandleMangaInfo(w http.ResponseWriter, r *http.Request) {
 		Title:         m.Title,
 		SeriesTitle:   m.SeriesTitle,
 		FileName:      filepath.Base(m.Path),
+		FileExtension: filepath.Ext(m.Path),
+		Format:        manga.FormatForPath(m.Path),
 		Metadata:      m.Metadata,
 		ParserVersion: m.ParserVersion,
 		Path:          m.Path,
 		PageCount:     m.PageCount,
 		CurrentPage:   page,
+		Location:      location,
 		Fingerprint:   hostedFP,
 	})
 }
@@ -842,6 +1243,8 @@ type MangaDetailResponse struct {
 	Chapters      []db.ChapterSummary `json:"chapters"`
 	SeriesTitle   string              `json:"seriesTitle"`
 	FileName      string              `json:"fileName"`
+	FileExtension string              `json:"fileExtension"`
+	Format        string              `json:"format"`
 	Metadata      *manga.Metadata     `json:"metadata"`
 	ParserVersion string              `json:"parserVersion"`
 	ID            int64               `json:"id"`
@@ -850,6 +1253,7 @@ type MangaDetailResponse struct {
 	Path          string              `json:"path"`
 	PageCount     int                 `json:"pageCount"`
 	CurrentPage   int                 `json:"currentPage"`
+	Location      string              `json:"location,omitempty"`
 	DeviceName    string              `json:"deviceName,omitempty"`
 	Online        *bool               `json:"online,omitempty"`
 	Fingerprint   string              `json:"fingerprint,omitempty"`
@@ -895,10 +1299,15 @@ func (h *MangaHandler) HandleMangaResume(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, fmt.Sprintf("/reader?manga=%d&page=%d&total=%d", m.ID, page, m.PageCount), http.StatusFound)
 }
 
-func (h *MangaHandler) readingPage(userID int64, m *db.MangaRow) (int, error) {
+func (h *MangaHandler) readingState(userID int64, m *db.MangaRow) (int, string, error) {
 	progress, err := h.DB.GetMangaReadingProgress(userID, m.ID)
 	if err != nil || progress == nil {
-		return 0, err
+		return 0, "", err
 	}
-	return h.displayPage(m, progress.Page), nil
+	return h.displayPage(m, progress.Page), progress.Location, nil
+}
+
+func (h *MangaHandler) readingPage(userID int64, m *db.MangaRow) (int, error) {
+	page, _, err := h.readingState(userID, m)
+	return page, err
 }

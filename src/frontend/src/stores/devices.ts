@@ -54,9 +54,7 @@ export const useDeviceStore = defineStore('devices', () => {
           void refreshLocalBridgeIfActive()
         }
         if (parsed.type === 'catalog') {
-          const uploads = useUploadStore()
-          uploads.clearPendingDeviceUploads()
-          void uploads.fetchPendingTransfers(true)
+          void useUploadStore().fetchPendingTransfers(true)
         }
         catalogVersion.value++
       } catch {

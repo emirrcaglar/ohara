@@ -35,7 +35,7 @@ async function handleClick() {
   }
   if (props.offline) return
   try {
-    await uploadStore.uploadFromDevice(props.mangaId, props.fingerprint, props.folderId)
+    await uploadStore.uploadFromDevice(props.mangaId, props.fingerprint, props.folderId, props.title)
   } catch (err) {
     emit('error', err instanceof Error ? err.message : 'Unable to start upload from device.')
   }

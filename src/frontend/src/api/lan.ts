@@ -1,5 +1,5 @@
 import { fetchJson } from './client'
-import type { MangaMetadata } from '../types/api'
+import type { MangaMetadata, MediaFormat } from '../types/api'
 
 export const lanBridge = 'http://127.0.0.1:8786/bridge/'
 export const lanBridgeHeaders = { 'X-Ohara-LAN': '1' }
@@ -9,9 +9,10 @@ export interface LANReadingHistory {
   filename: string
   seriesTitle: string
   metadata: MangaMetadata
+  format?: MediaFormat
   pageCount: number
   displayPage?: number
-  progress: { page: number; readAt: string }
+  progress: { page: number; location?: string; readAt: string }
 }
 
 export function fetchLANHistory() {
@@ -25,10 +26,14 @@ export function hideLANHistory(fingerprint: string) {
 }
 
 export function fetchLANChapter(fingerprint: string, signal: AbortSignal) {
-  return fetchJson<{ id: number; page: number; pageCount: number }>(
-    `/api/lan/resume/${encodeURIComponent(fingerprint)}`,
-    { signal },
-  )
+  return fetchJson<{
+    id: number
+    page: number
+    pageCount: number
+    fileExtension?: string
+    format?: MediaFormat
+    location?: string
+  }>(`/api/lan/resume/${encodeURIComponent(fingerprint)}`, { signal })
 }
 
 export function createLANToken(signal?: AbortSignal) {

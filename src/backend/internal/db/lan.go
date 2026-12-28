@@ -12,8 +12,9 @@ import (
 )
 
 type ReadingProgress struct {
-	Page   int       `json:"page"`
-	ReadAt time.Time `json:"readAt"`
+	Page     int       `json:"page"`
+	Location string    `json:"location,omitempty"`
+	ReadAt   time.Time `json:"readAt"`
 }
 
 type LANChapter struct {
@@ -51,7 +52,7 @@ func (db *DB) UpdateLANCatalog(available map[int64]struct{}, filenames map[int64
 		if filepath.Base(path) == filename {
 			continue
 		}
-		series, metadata := manga.ParseFilename(filename)
+		series, metadata := manga.ParseSeriesMetadata(filename)
 		metadataJSON, err := json.Marshal(metadata)
 		if err != nil {
 			return err
@@ -75,7 +76,7 @@ func (db *DB) UpdateLANCatalog(available map[int64]struct{}, filenames map[int64
 }
 
 func (db *DB) LANSyncRows(userID int64) ([]MangaRow, error) {
-	rows, err := db.Query(`SELECT m.id, m.path, m.page_count, COALESCE(p.page, 0), p.updated_at
+	rows, err := db.Query(`SELECT m.id, m.path, m.page_count, COALESCE(p.page, 0), COALESCE(p.location, ''), p.updated_at
 		FROM manga m LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
 		WHERE m.available = 1 OR p.manga_id IS NOT NULL ORDER BY p.updated_at DESC, m.id`, userID)
 	if err != nil {
@@ -85,7 +86,7 @@ func (db *DB) LANSyncRows(userID int64) ([]MangaRow, error) {
 	var result []MangaRow
 	for rows.Next() {
 		var row MangaRow
-		if err := rows.Scan(&row.ID, &row.Path, &row.PageCount, &row.Progress, &row.UpdatedAt); err != nil {
+		if err := rows.Scan(&row.ID, &row.Path, &row.PageCount, &row.Progress, &row.Location, &row.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -96,10 +97,10 @@ func (db *DB) LANSyncRows(userID int64) ([]MangaRow, error) {
 func (db *DB) LANChapterByFingerprint(userID int64, fingerprint string) (MangaRow, error) {
 	var row MangaRow
 	pathPrefix := filepath.Join("lan-library", fingerprint) + string(filepath.Separator)
-	err := db.QueryRow(`SELECT m.id, m.page_count, COALESCE(p.page, 0), p.updated_at
+	err := db.QueryRow(`SELECT m.id, m.path, m.page_count, COALESCE(p.page, 0), COALESCE(p.location, ''), p.updated_at
 		FROM manga m LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
 		WHERE m.available = 1 AND m.path LIKE ? ORDER BY m.id LIMIT 1`, userID, pathPrefix+"%").
-		Scan(&row.ID, &row.PageCount, &row.Progress, &row.UpdatedAt)
+		Scan(&row.ID, &row.Path, &row.PageCount, &row.Progress, &row.Location, &row.UpdatedAt)
 	return row, err
 }
 
@@ -124,7 +125,7 @@ func (db *DB) BindLANAccount(server string, userID int64) error {
 }
 
 func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
-	rows, err := db.Query(`SELECT fingerprint, filename, page_count, page, read_at, display_page FROM lan_history
+	rows, err := db.Query(`SELECT fingerprint, filename, page_count, page, COALESCE(location, ''), read_at, display_page FROM lan_history
 		WHERE user_id = ? AND hidden = 0 ORDER BY read_at DESC LIMIT 24`, userID)
 	if err != nil {
 		return nil, err
@@ -134,7 +135,7 @@ func (db *DB) LANHistory(userID int64) ([]LANChapter, error) {
 	for rows.Next() {
 		var entry LANChapter
 		entry.Progress = &ReadingProgress{}
-		if err := rows.Scan(&entry.Fingerprint, &entry.Filename, &entry.PageCount, &entry.Progress.Page, &entry.Progress.ReadAt, &entry.DisplayPage); err != nil {
+		if err := rows.Scan(&entry.Fingerprint, &entry.Filename, &entry.PageCount, &entry.Progress.Page, &entry.Progress.Location, &entry.Progress.ReadAt, &entry.DisplayPage); err != nil {
 			return nil, err
 		}
 		result = append(result, entry)
@@ -204,8 +205,8 @@ func newerProgress(current, incoming *ReadingProgress) *ReadingProgress {
 
 func mergeMangaProgress(tx *sql.Tx, userID, id int64, incoming *ReadingProgress) (*ReadingProgress, error) {
 	current := &ReadingProgress{}
-	err := tx.QueryRow(`SELECT page, updated_at FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
-		userID, id).Scan(&current.Page, &current.ReadAt)
+	err := tx.QueryRow(`SELECT page, COALESCE(location, ''), updated_at FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
+		userID, id).Scan(&current.Page, &current.Location, &current.ReadAt)
 	if err == sql.ErrNoRows {
 		current = nil
 	} else if err != nil {
@@ -215,9 +216,13 @@ func mergeMangaProgress(tx *sql.Tx, userID, id int64, incoming *ReadingProgress)
 	if latest == current {
 		return current, nil
 	}
-	_, err = tx.Exec(`INSERT INTO manga_progress (user_id, manga_id, page, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at, hidden_from_home = 0`,
-		userID, id, latest.Page, latest.ReadAt.UTC())
+	_, err = tx.Exec(`INSERT INTO manga_progress (user_id, manga_id, page, location, updated_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, manga_id) DO UPDATE SET
+			page = excluded.page,
+			location = CASE WHEN excluded.location != '' THEN excluded.location ELSE manga_progress.location END,
+			updated_at = excluded.updated_at,
+			hidden_from_home = 0`,
+		userID, id, latest.Page, latest.Location, latest.ReadAt.UTC())
 	return latest, err
 }
 
@@ -240,8 +245,8 @@ func (db *DB) ExchangeLANProgress(userID, hostedID int64, chapter LANChapter) (*
 	}
 	defer tx.Rollback()
 	current := &ReadingProgress{}
-	err = tx.QueryRow(`SELECT page, read_at FROM lan_history WHERE user_id = ? AND fingerprint = ?`,
-		userID, chapter.Fingerprint).Scan(&current.Page, &current.ReadAt)
+	err = tx.QueryRow(`SELECT page, COALESCE(location, ''), read_at FROM lan_history WHERE user_id = ? AND fingerprint = ?`,
+		userID, chapter.Fingerprint).Scan(&current.Page, &current.Location, &current.ReadAt)
 	if err == sql.ErrNoRows {
 		current = nil
 		err = nil
@@ -256,11 +261,13 @@ func (db *DB) ExchangeLANProgress(userID, hostedID int64, chapter LANChapter) (*
 		}
 		_, err = tx.Exec(`DELETE FROM lan_history WHERE user_id = ? AND fingerprint = ?`, userID, chapter.Fingerprint)
 	} else if latest != current {
-		_, err = tx.Exec(`INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, read_at, display_page)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+		_, err = tx.Exec(`INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, location, read_at, display_page)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, fingerprint) DO UPDATE SET filename = excluded.filename, page_count = excluded.page_count,
-			page = excluded.page, read_at = excluded.read_at, display_page = excluded.display_page, hidden = 0`, userID,
-			chapter.Fingerprint, chapter.Filename, chapter.PageCount, latest.Page, latest.ReadAt.UTC(), chapter.DisplayPage)
+			page = excluded.page,
+			location = CASE WHEN excluded.location != '' THEN excluded.location ELSE lan_history.location END,
+			read_at = excluded.read_at, display_page = excluded.display_page, hidden = 0`, userID,
+			chapter.Fingerprint, chapter.Filename, chapter.PageCount, latest.Page, latest.Location, latest.ReadAt.UTC(), chapter.DisplayPage)
 	} else if current != nil && chapter.DisplayPage != nil && chapter.Progress != nil &&
 		current.Page == chapter.Progress.Page && current.ReadAt.Equal(chapter.Progress.ReadAt) {
 		_, err = tx.Exec(`UPDATE lan_history SET display_page = ? WHERE user_id = ? AND fingerprint = ? AND display_page IS NULL`,
@@ -278,7 +285,7 @@ func (db *DB) ReconcileLANHistory(hostedID int64, fingerprint string) error {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT user_id, page, read_at FROM lan_history WHERE fingerprint = ?`, fingerprint)
+	rows, err := tx.Query(`SELECT user_id, page, COALESCE(location, ''), read_at FROM lan_history WHERE fingerprint = ?`, fingerprint)
 	if err != nil {
 		return err
 	}
@@ -286,7 +293,7 @@ func (db *DB) ReconcileLANHistory(hostedID int64, fingerprint string) error {
 	for rows.Next() {
 		var userID int64
 		var reading ReadingProgress
-		if err := rows.Scan(&userID, &reading.Page, &reading.ReadAt); err != nil {
+		if err := rows.Scan(&userID, &reading.Page, &reading.Location, &reading.ReadAt); err != nil {
 			rows.Close()
 			return err
 		}

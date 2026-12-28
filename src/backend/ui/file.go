@@ -35,6 +35,9 @@ func SPAHandler() (http.Handler, error) {
 				w.Header().Set("X-Content-Type-Options", "nosniff")
 			} else {
 				setStaticCacheHeaders(w, requestPath)
+				if strings.HasSuffix(strings.ToLower(requestPath), ".mjs") {
+					w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				}
 			}
 			fileServer.ServeHTTP(w, r)
 			return

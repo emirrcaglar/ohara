@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -565,6 +566,193 @@ func TestDeviceChapterUploadToServerEndToEnd(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 Service Unavailable for offline device upload, got %d", res.StatusCode)
+	}
+}
+
+func TestDeviceMultiChapterUploadQueue(t *testing.T) {
+	vpsDir := t.TempDir()
+	vpsDB, err := db.Init(vpsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { vpsDB.Close() })
+
+	admin, err := vpsDB.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, err := vpsDB.CreateSession(admin.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionCookie := &http.Cookie{Name: "session", Value: sessionToken}
+
+	previousMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = previousMux })
+
+	vps := httptest.NewServer(router.SetupRoutes(vpsDB, vpsDir, logger.New(50)))
+	t.Cleanup(vps.Close)
+
+	authedRequest := func(method, path string, body any) *http.Response {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, vps.URL+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(sessionCookie)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := vps.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	res := authedRequest(http.MethodPost, "/api/devices", map[string]string{"name": "Desktop"})
+	var devOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&devOut); err != nil {
+		res.Body.Close()
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	// Connect a mock WebSocket device so we control when each upload starts (verifying queue visibility & cancel).
+	wsURL := "ws" + strings.TrimPrefix(vps.URL, "http") + "/api/devices/connect"
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+devOut.Token)
+	ws, err := devicesync.Dial(context.Background(), wsURL, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+
+	chapters := []db.DeviceCatalogEntry{
+		{Fingerprint: strings.Repeat("1", 64), Filename: "Series A c001.cbz", PageCount: 10},
+		{Fingerprint: strings.Repeat("2", 64), Filename: "Series A c002.cbz", PageCount: 10},
+		{Fingerprint: strings.Repeat("3", 64), Filename: "Series B c001.cbz", PageCount: 10},
+	}
+	catPayload, _ := json.Marshal(devicesync.ControlMessage{Type: "catalog", Chapters: chapters})
+	if err := ws.WriteText(catPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		res := authedRequest(http.MethodGet, "/api/manga", nil)
+		var list struct {
+			Items []struct {
+				ID int64 `json:"id"`
+			} `json:"items"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&list)
+		res.Body.Close()
+		if len(list.Items) == 3 {
+			for _, item := range list.Items {
+				ids = append(ids, item.ID)
+			}
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if len(ids) != 3 {
+		t.Fatalf("expected 3 device chapters, got %d", len(ids))
+	}
+
+	// Trigger all 3 uploads without the device starting any chunk uploads yet.
+	uploadIDs := make([]string, 0, 3)
+	for _, id := range ids {
+		res := authedRequest(http.MethodPost, fmt.Sprintf("/api/manga/%d/upload", id), map[string]any{})
+		if res.StatusCode != http.StatusAccepted {
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			t.Fatalf("upload %d: got %d (%s)", id, res.StatusCode, string(body))
+		}
+		var out struct {
+			UploadID string `json:"uploadId"`
+			Status   string `json:"status"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		res.Body.Close()
+		if out.UploadID == "" || out.Status != "queued" {
+			t.Fatalf("expected queued uploadId for %d, got %+v", id, out)
+		}
+		uploadIDs = append(uploadIDs, out.UploadID)
+	}
+
+	// All 3 must appear immediately in GET /api/uploads as queued and NOT complete.
+	res = authedRequest(http.MethodGet, "/api/uploads", nil)
+	var pending struct {
+		Uploads []struct {
+			UploadID string `json:"uploadId"`
+			Filename string `json:"filename"`
+			Status   string `json:"status"`
+			Complete bool   `json:"complete"`
+		} `json:"uploads"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&pending); err != nil {
+		res.Body.Close()
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(pending.Uploads) != 3 {
+		t.Fatalf("expected all 3 queued uploads in GET /api/uploads, got %d: %+v", len(pending.Uploads), pending.Uploads)
+	}
+	for _, u := range pending.Uploads {
+		if u.Status != "queued" || u.Complete {
+			t.Fatalf("expected status=queued complete=false, got %+v", u)
+		}
+	}
+
+	// Cancel the second queued upload before the device ever calls /api/uploads/init.
+	res = authedRequest(http.MethodDelete, "/api/uploads/"+uploadIDs[1], nil)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("cancel queued upload: got %d", res.StatusCode)
+	}
+
+	// Legacy companion init (without uploadId) for the cancelled item must receive 404.
+	legacyReq, _ := http.NewRequest(http.MethodPost, vps.URL+"/api/uploads/init", bytes.NewReader([]byte(`{"filename":"Series A c002.cbz","size":10,"profile":"device:`+strings.Repeat("2", 64)+`"}`)))
+	legacyReq.Header.Set("Authorization", "Bearer "+devOut.Token)
+	legacyReq.Header.Set("Content-Type", "application/json")
+	legacyRes, err := vps.Client().Do(legacyReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRes.Body.Close()
+	if legacyRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected cancelled queued upload init (legacy) to return 404, got %d", legacyRes.StatusCode)
+	}
+
+	// Activating the first queued upload with its uploadId transitions it from queued -> active in place.
+	initReq, _ := http.NewRequest(http.MethodPost, vps.URL+"/api/uploads/init", bytes.NewReader([]byte(`{"uploadId":"`+uploadIDs[0]+`","filename":"Series A c001.cbz","size":10,"profile":"device:`+strings.Repeat("1", 64)+`"}`)))
+	initReq.Header.Set("Authorization", "Bearer "+devOut.Token)
+	initReq.Header.Set("Content-Type", "application/json")
+	initRes, err := vps.Client().Do(initReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initOut struct {
+		UploadID string `json:"uploadId"`
+		Status   string `json:"status"`
+	}
+	_ = json.NewDecoder(initRes.Body).Decode(&initOut)
+	initRes.Body.Close()
+	if initRes.StatusCode != http.StatusOK || initOut.UploadID != uploadIDs[0] || initOut.Status != "active" {
+		t.Fatalf("activate queued upload failed: HTTP %d out=%+v", initRes.StatusCode, initOut)
 	}
 }
 

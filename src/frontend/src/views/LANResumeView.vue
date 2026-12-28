@@ -16,9 +16,12 @@ watch(
     onCleanup(() => controller.abort())
     error.value = ''
     try {
-      const { id, page, pageCount } = await fetchLANChapter(fingerprint, controller.signal)
+      const { id, page, pageCount, format } = await fetchLANChapter(fingerprint, controller.signal)
       if (controller.signal.aborted) return
-      await router.replace({ path: '/reader', query: { manga: id, page, total: pageCount } })
+      await router.replace({
+        path: '/reader',
+        query: { manga: id, page, total: pageCount, ...(format ? { format } : {}) },
+      })
     } catch (err) {
       if (controller.signal.aborted) return
       error.value =

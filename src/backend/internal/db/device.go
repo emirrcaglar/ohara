@@ -32,6 +32,7 @@ type DeviceMangaRow struct {
 	ParserVersion  string
 	PageCount      int
 	Progress       int
+	Location       string
 	DisplayPage    *int
 	UpdatedAt      *time.Time
 	HiddenFromHome bool
@@ -149,7 +150,7 @@ func (db *DB) SyncDeviceCatalog(deviceID int64, entries []DeviceCatalogEntry) er
 		}
 		seen[entry.Fingerprint] = struct{}{}
 
-		series, metadata := manga.ParseFilename(entry.Filename)
+		series, metadata := manga.ParseSeriesMetadata(entry.Filename)
 		metadataJSON, err := json.Marshal(metadata)
 		if err != nil {
 			return err
@@ -212,7 +213,7 @@ func (db *DB) ListUserDeviceManga(userID int64) ([]DeviceMangaRow, error) {
 	rows, err := db.Query(`
 		SELECT dm.id, dm.device_id, d.name, dm.fingerprint, dm.filename, dm.title,
 		       dm.series_title, dm.metadata_json, dm.parser_version, dm.page_count,
-		       COALESCE(lh.page, 0), lh.display_page, lh.read_at, COALESCE(lh.hidden, 0)
+		       COALESCE(lh.page, 0), COALESCE(lh.location, ''), lh.display_page, lh.read_at, COALESCE(lh.hidden, 0)
 		FROM device_manga dm
 		JOIN devices d ON d.id = dm.device_id
 		LEFT JOIN lan_history lh ON lh.user_id = d.user_id AND lh.fingerprint = dm.fingerprint
@@ -232,7 +233,7 @@ func (db *DB) ListUserDeviceManga(userID int64) ([]DeviceMangaRow, error) {
 		if err := rows.Scan(
 			&row.ID, &row.DeviceID, &row.DeviceName, &row.Fingerprint, &row.Filename, &row.Title,
 			&row.SeriesTitle, &metadataJSON, &row.ParserVersion, &row.PageCount,
-			&row.Progress, &displayPage, &row.UpdatedAt, &row.HiddenFromHome,
+			&row.Progress, &row.Location, &displayPage, &row.UpdatedAt, &row.HiddenFromHome,
 		); err != nil {
 			return nil, err
 		}
@@ -255,7 +256,7 @@ func (db *DB) GetUserDeviceMangaByID(userID, dmID int64) (*DeviceMangaRow, error
 	err := db.QueryRow(`
 		SELECT dm.id, dm.device_id, d.name, dm.fingerprint, dm.filename, dm.title,
 		       dm.series_title, dm.metadata_json, dm.parser_version, dm.page_count,
-		       COALESCE(lh.page, 0), lh.display_page, lh.read_at, COALESCE(lh.hidden, 0)
+		       COALESCE(lh.page, 0), COALESCE(lh.location, ''), lh.display_page, lh.read_at, COALESCE(lh.hidden, 0)
 		FROM device_manga dm
 		JOIN devices d ON d.id = dm.device_id
 		LEFT JOIN lan_history lh ON lh.user_id = d.user_id AND lh.fingerprint = dm.fingerprint
@@ -263,7 +264,7 @@ func (db *DB) GetUserDeviceMangaByID(userID, dmID int64) (*DeviceMangaRow, error
 	`, dmID, userID).Scan(
 		&row.ID, &row.DeviceID, &row.DeviceName, &row.Fingerprint, &row.Filename, &row.Title,
 		&row.SeriesTitle, &metadataJSON, &row.ParserVersion, &row.PageCount,
-		&row.Progress, &displayPage, &row.UpdatedAt, &row.HiddenFromHome,
+		&row.Progress, &row.Location, &displayPage, &row.UpdatedAt, &row.HiddenFromHome,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -325,17 +326,30 @@ func (db *DB) HostedFingerprints() (map[int64]string, error) {
 }
 
 func (db *DB) UpsertDeviceMangaProgress(userID int64, dm *DeviceMangaRow, page int) error {
+	return db.UpsertDeviceMangaProgressWithLocation(userID, dm, page, "")
+}
+
+func (db *DB) UpsertDeviceMangaProgressWithLocation(userID int64, dm *DeviceMangaRow, page int, location string) error {
 	now := time.Now().UTC()
 	_, err := db.Exec(`
-		INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, read_at, display_page, hidden)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+		INSERT INTO lan_history (user_id, fingerprint, filename, page_count, page, location, read_at, display_page, hidden)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT(user_id, fingerprint) DO UPDATE SET
 			filename = excluded.filename,
 			page_count = excluded.page_count,
 			page = excluded.page,
+			location = CASE WHEN excluded.location != '' THEN excluded.location ELSE lan_history.location END,
 			read_at = excluded.read_at,
 			display_page = excluded.display_page,
 			hidden = 0
-	`, userID, dm.Fingerprint, dm.Filename, dm.PageCount, page, now, page)
+	`, userID, dm.Fingerprint, dm.Filename, dm.PageCount, page, location, now, page)
+	return err
+}
+
+func (db *DB) UpdateDeviceMangaPageCount(fingerprint string, pageCount int) error {
+	if fingerprint == "" || pageCount <= 0 {
+		return nil
+	}
+	_, err := db.Exec(`UPDATE device_manga SET page_count = ? WHERE fingerprint = ?`, pageCount, fingerprint)
 	return err
 }

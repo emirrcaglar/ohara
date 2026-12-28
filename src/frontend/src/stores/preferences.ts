@@ -4,6 +4,8 @@ import { fetchPreferences, savePreference } from '../api/preferences'
 
 const RIGHT_TO_LEFT_SWIPE_FOR_MANGA_KEY = 'reader.rightToLeftSwipeForManga'
 const SCROLL_READING_FOR_MANGA_KEY = 'reader.scrollReadingForManga'
+export const PDF_DISPLAY_PREFS_KEY = 'reader.pdfDisplay'
+export const EPUB_DISPLAY_PREFS_KEY = 'reader.epubDisplay'
 
 export const usePreferencesStore = defineStore('preferences', () => {
   const preferences = ref<Record<string, string>>({})
@@ -36,16 +38,20 @@ export const usePreferencesStore = defineStore('preferences', () => {
     }
   }
 
-  async function setBooleanPreference(key: string, value: boolean) {
+  function getPreference(key: string): string | undefined {
+    return preferences.value[key]
+  }
+
+  async function setPreference(key: string, value: string) {
     const previousValue = preferences.value[key]
     preferences.value = {
       ...preferences.value,
-      [key]: value ? 'true' : 'false',
+      [key]: value,
     }
     error.value = null
 
     try {
-      await savePreference(key, value ? 'true' : 'false')
+      await savePreference(key, value)
     } catch (e) {
       console.error('Failed to save preference:', e)
 
@@ -59,6 +65,10 @@ export const usePreferencesStore = defineStore('preferences', () => {
       error.value = 'FAILED_TO_SAVE_PREFERENCE'
       throw e
     }
+  }
+
+  async function setBooleanPreference(key: string, value: boolean) {
+    await setPreference(key, value ? 'true' : 'false')
   }
 
   async function setRightToLeftSwipeForManga(value: boolean) {
@@ -77,6 +87,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
     rightToLeftSwipeForManga,
     scrollReadingForManga,
     loadPreferences,
+    getPreference,
+    setPreference,
     setRightToLeftSwipeForManga,
     setScrollReadingForManga,
   }

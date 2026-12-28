@@ -6,13 +6,14 @@ import { useFolderStore } from '../stores/folder'
 import { useAuthStore } from '../stores/auth'
 import { useDeviceStore } from '../stores/devices'
 import { probeLocalBridge } from '../api/localBridge'
-import type { MangaRow, Folder } from '../types/api'
+import type { MangaRow, Folder, MediaFormat } from '../types/api'
+import { getMediaFormat } from '../types/api'
 import { folderSlug } from './useLibrarySlugs'
 import { matchesMangaSearch } from '../utils/mangaMetadata'
 import { selectFolderCoverChapters } from '../utils/folderCovers'
-import { selectUploadFiles } from '../utils/uploadFiles'
 
 export type LibrarySourceFilter = 'all' | 'server' | number
+export type LibraryFormatFilter = 'all' | MediaFormat
 
 export interface OfflineNotice {
   title: string
@@ -36,6 +37,7 @@ export function useLibraryView() {
 
   const searchQuery = ref('')
   const sourceFilter = ref<LibrarySourceFilter>('all')
+  const formatFilter = ref<LibraryFormatFilter>('all')
   const devices = computed(() => deviceStore.devices)
   const offlineNotice = ref<OfflineNotice | null>(null)
   const scrollContainer = ref<HTMLElement | null>(null)
@@ -59,9 +61,8 @@ export function useLibraryView() {
   const showFolderDialog = ref(false)
   const showRenameFolderDialog = ref(false)
   const showDeleteFolderDialog = ref(false)
-  const showTransfersPanel = ref(false)
   const showMoveDialog = ref(false)
-  const fileInputRef = ref<HTMLInputElement | null>(null)
+  const showTransfersPanel = computed(() => uploadStore.panelOpen)
   const newFolderInputRef = ref<HTMLInputElement | null>(null)
   const renameFolderInputRef = ref<HTMLInputElement | null>(null)
   const newFolderName = ref('')
@@ -122,8 +123,22 @@ export function useLibraryView() {
     mangaStore.items.filter((item) => matchesSourceFilter(item, sourceFilter.value)),
   )
 
+  const formatCounts = computed(() => {
+    const counts = { all: 0, cbz: 0, epub: 0, pdf: 0 }
+    for (const item of sourceFilteredItems.value) {
+      counts.all++
+      counts[getMediaFormat(item)]++
+    }
+    return counts
+  })
+
+  const visibleFilteredItems = computed(() => {
+    if (formatFilter.value === 'all') return sourceFilteredItems.value
+    return sourceFilteredItems.value.filter((item) => getMediaFormat(item) === formatFilter.value)
+  })
+
   const folderManga = computed(() =>
-    sourceFilteredItems.value.filter((item) => item.folderId === currentFolderId.value),
+    visibleFilteredItems.value.filter((item) => item.folderId === currentFolderId.value),
   )
 
   const filteredManga = computed(() =>
@@ -133,7 +148,7 @@ export function useLibraryView() {
 
   const currentFolder = computed(() => folderStore.path.at(-1))
   const folderCoverChapters = computed(() =>
-    selectFolderCoverChapters(sourceFilteredItems.value, folderStore.allFolders),
+    selectFolderCoverChapters(visibleFilteredItems.value, folderStore.allFolders),
   )
 
   const folderStatusMap = computed(() => {
@@ -142,7 +157,7 @@ export function useLibraryView() {
       parentById.set(f.id, f.parentId)
     }
     const status = new Map<number, { hasOnline: boolean; hasAny: boolean; deviceName?: string }>()
-    for (const item of sourceFilteredItems.value) {
+    for (const item of visibleFilteredItems.value) {
       let fid = item.folderId
       while (fid !== null) {
         const entry = status.get(fid) ?? { hasOnline: false, hasAny: false }
@@ -161,13 +176,14 @@ export function useLibraryView() {
   const filteredFolders = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
     const base = folderStore.folders.filter((folder) => folder.name.toLowerCase().includes(q))
-    if (sourceFilter.value === 'all') return base
+    if (sourceFilter.value === 'all' && formatFilter.value === 'all') return base
     return base.filter((folder) => folderStatusMap.value.get(folder.id)?.hasAny)
   })
 
   function clearFilters() {
     searchQuery.value = ''
     sourceFilter.value = 'all'
+    formatFilter.value = 'all'
   }
 
   function dismissOfflineNotice() {
@@ -210,6 +226,13 @@ export function useLibraryView() {
     },
   )
 
+  watch(
+    () => uploadStore.lastCompletedAt,
+    (ts) => {
+      if (ts > 0 && !localLibrary.value) refreshAfterUpload()
+    },
+  )
+
   onMounted(() => {
     uploadStore.setOnComplete(refreshAfterUpload)
     mangaStore.fetchLibrary()
@@ -243,6 +266,7 @@ export function useLibraryView() {
         manga: manga.id,
         page: manga.currentPage || 0,
         total: manga.pageCount,
+        format: getMediaFormat(manga),
       },
     })
   }
@@ -516,13 +540,14 @@ export function useLibraryView() {
     deleteDialogAnchor.value = null
   }
 
-  async function openFilePicker() {
+  function openUploadDialog() {
     closeFloatingDialogs()
-    const files = await selectUploadFiles(() => fileInputRef.value?.click())
-    if (files.length) {
-      await handleFilesSelected(files)
-      showUploadDialog.value = true
-    }
+    uploadStore.clearRejectedItems()
+    showUploadDialog.value = true
+  }
+
+  async function openFilePicker() {
+    openUploadDialog()
   }
 
   async function createFolderFromDialog() {
@@ -568,29 +593,26 @@ export function useLibraryView() {
   }
 
   function openTransfersPanel() {
-    showTransfersPanel.value = true
-    uploadStore.fetchPendingTransfers()
+    uploadStore.openPanel()
   }
 
   function closeTransfersPanel() {
-    showTransfersPanel.value = false
+    uploadStore.closePanel()
   }
 
-  async function handleFilesSelected(files: File[]) {
-    await uploadStore.enqueue(files, currentFolderId.value)
-  }
-
-  async function handleFileInputChange(event: Event) {
-    const target = event.target as HTMLInputElement
-    if (!target.files || target.files.length === 0) return
-
-    await handleFilesSelected(Array.from(target.files))
-    showUploadDialog.value = true
-    target.value = ''
+  async function handleFilesDropped(files: File[]) {
+    if (!files.length) return
+    const destId = currentFolderId.value && currentFolderId.value > 0 ? currentFolderId.value : null
+    const result = await uploadStore.enqueue(files, destId)
+    if (result.added > 0 || result.rejected > 0) {
+      showUploadDialog.value = true
+    } else if (result.reconnected > 0) {
+      openTransfersPanel()
+    }
   }
 
   function clearQueue() {
-    uploadStore.clearQueue()
+    void uploadStore.clearQueue()
   }
 
   function rejectUploadQueue() {
@@ -600,15 +622,15 @@ export function useLibraryView() {
 
   function refreshAfterUpload() {
     void Promise.all([
-      mangaStore.fetchLibrary(),
-      folderStore.fetchChildren(currentFolderId.value),
-      folderStore.fetchAll(),
+      mangaStore.fetchLibrary(true),
+      folderStore.fetchChildren(currentFolderId.value, true),
+      folderStore.fetchAll().catch(() => {}),
     ])
   }
 
   function processAll() {
     closeFloatingDialogs()
-    uploadStore.processAll()
+    void uploadStore.processAll()
     openTransfersPanel()
   }
 
@@ -642,6 +664,8 @@ export function useLibraryView() {
     searchQuery,
     sourceFilter,
     sourceCounts,
+    formatFilter,
+    formatCounts,
     activeSourceLabel,
     devices,
     offlineNotice,
@@ -657,7 +681,6 @@ export function useLibraryView() {
     showDeleteFolderDialog,
     showTransfersPanel,
     showMoveDialog,
-    fileInputRef,
     newFolderInputRef,
     renameFolderInputRef,
     newFolderName,
@@ -706,13 +729,14 @@ export function useLibraryView() {
     closeRenameFolderDialog,
     openDeleteDialog,
     closeDeleteFolderDialog,
+    openUploadDialog,
     openFilePicker,
     createFolderFromDialog,
     renameFolderFromDialog,
     deleteFromFolderDialog,
     openTransfersPanel,
     closeTransfersPanel,
-    handleFileInputChange,
+    handleFilesDropped,
     clearQueue,
     rejectUploadQueue,
     processAll,

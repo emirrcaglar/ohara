@@ -24,12 +24,7 @@ func fileFingerprint(ctx context.Context, database *db.DB, id int64, path string
 	if err != nil || cached != "" {
 		return cached, err
 	}
-	archive, err := manga.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer archive.Close()
-	hash, err := archive.Fingerprint(ctx)
+	hash, err := manga.FingerprintPath(ctx, path)
 	if err != nil {
 		return "", err
 	}

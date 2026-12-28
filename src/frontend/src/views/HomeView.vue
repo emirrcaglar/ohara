@@ -6,14 +6,17 @@ import { fetchMangaLibrary, getMangaCoverUrl, hideMangaFromHome } from '../api/m
 import { fetchLANHistory, hideLANHistory, type LANReadingHistory } from '../api/lan'
 import { useAuthStore } from '../stores/auth'
 import { useDeviceStore } from '../stores/devices'
+import { useUploadStore } from '../stores/upload'
 import DeviceUploadButton from '../components/ui/DeviceUploadButton.vue'
-import type { MangaRow } from '../types/api'
+import FormatStamp from '../components/ui/FormatStamp.vue'
+import { getMediaFormat, type MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 
 type HistoryChapter = MangaRow & { lanFingerprint?: string }
 
 const auth = useAuthStore()
 const deviceStore = useDeviceStore()
+const uploadStore = useUploadStore()
 const library = ref<HistoryChapter[]>([])
 const chapters = computed(() =>
   library.value
@@ -44,6 +47,8 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 })
 
 function localHistoryChapter(entry: LANReadingHistory, index: number): HistoryChapter {
+  const dotIdx = entry.filename.lastIndexOf('.')
+  const ext = dotIdx >= 0 ? entry.filename.slice(dotIdx) : '.cbz'
   return {
     id: -index - 1,
     lanFingerprint: entry.fingerprint,
@@ -56,7 +61,9 @@ function localHistoryChapter(entry: LANReadingHistory, index: number): HistoryCh
     path: '',
     pageCount: entry.pageCount,
     currentPage: entry.displayPage ?? entry.progress.page,
-    fileExtension: '.cbz',
+    location: entry.progress.location,
+    fileExtension: ext,
+    format: entry.format,
     updatedAt: entry.progress.readAt,
   }
 }
@@ -103,7 +110,22 @@ function pageNumber(chapter: MangaRow) {
 }
 
 function progress(chapter: MangaRow) {
+  if (getMediaFormat(chapter) === 'epub') {
+    return Math.min(100, Math.max(0, chapter.currentPage))
+  }
   return chapter.pageCount > 0 ? Math.round((pageNumber(chapter) / chapter.pageCount) * 100) : 0
+}
+
+function progressText(chapter: MangaRow) {
+  if (getMediaFormat(chapter) === 'epub') {
+    return `${progress(chapter)}%`
+  }
+  return `P.${pageNumber(chapter)} / ${chapter.pageCount}`
+}
+
+function isCompleted(chapter: MangaRow) {
+  if (getMediaFormat(chapter) === 'epub') return chapter.currentPage >= 100
+  return pageNumber(chapter) === chapter.pageCount
 }
 
 function filledSegments(chapter: MangaRow) {
@@ -132,7 +154,12 @@ watch(
 function readerLink(chapter: MangaRow) {
   return {
     path: '/reader',
-    query: { manga: chapter.id, page: pageNumber(chapter) - 1, total: chapter.pageCount },
+    query: {
+      manga: chapter.id,
+      page: getMediaFormat(chapter) === 'epub' ? chapter.currentPage || 0 : pageNumber(chapter) - 1,
+      total: chapter.pageCount,
+      format: getMediaFormat(chapter),
+    },
   }
 }
 
@@ -234,11 +261,14 @@ onMounted(loadHistory)
             />
             <BookOpen v-else class="h-9 w-9 text-fg-subtle" :stroke-width="1.75" aria-hidden="true" />
 
-            <span
-              class="pointer-events-none absolute left-2 top-2 rounded-[2px] bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-accent-fg"
-            >
-              ACTIVE
-            </span>
+            <div class="pointer-events-none absolute left-2 top-2 flex items-center gap-1">
+              <span
+                class="rounded-[2px] bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase leading-none tracking-wider text-accent-fg"
+              >
+                ACTIVE
+              </span>
+              <FormatStamp :format="getMediaFormat(latest)" size="sm" />
+            </div>
           </div>
 
           <div class="flex min-w-0 flex-1 flex-col justify-between gap-5 p-5 md:p-6">
@@ -297,14 +327,10 @@ onMounted(loadHistory)
               <div>
                 <div class="mb-2 flex items-center justify-between gap-2 font-mono text-xs font-bold uppercase tabular-nums">
                   <span class="text-fg-muted">
-                    P.{{ String(pageNumber(latest)).padStart(2, '0') }} / {{ latest.pageCount }}
+                    {{ progressText(latest) }}
                   </span>
                   <span class="text-accent">
-                    {{
-                      pageNumber(latest) === latest.pageCount
-                        ? 'COMPLETED'
-                        : `${progress(latest)}%`
-                    }}
+                    {{ isCompleted(latest) ? 'COMPLETED' : `${progress(latest)}%` }}
                   </span>
                 </div>
                 <div class="grid grid-cols-12 gap-1" aria-hidden="true">
@@ -337,6 +363,7 @@ onMounted(loadHistory)
                   :fingerprint="latest.fingerprint"
                   :folder-id="latest.folderId"
                   :title="mangaTitle(latest)"
+                  @open-transfers="uploadStore.openPanel()"
                   @error="removalError = $event"
                 />
               </div>
@@ -375,12 +402,15 @@ onMounted(loadHistory)
                   <BookOpen class="h-7 w-7 text-fg-subtle" :stroke-width="1.75" aria-hidden="true" />
                 </div>
 
-                <!-- Index stamp -->
-                <span
-                  class="pointer-events-none absolute left-1.5 top-1.5 rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
-                >
-                  {{ String(idx + 2).padStart(2, '0') }}
-                </span>
+                <!-- Index & format stamp -->
+                <div class="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1">
+                  <span
+                    class="rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                  >
+                    {{ String(idx + 2).padStart(2, '0') }}
+                  </span>
+                  <FormatStamp :format="getMediaFormat(chapter)" />
+                </div>
 
                 <!-- Action buttons -->
                 <div class="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
@@ -391,6 +421,7 @@ onMounted(loadHistory)
                     :fingerprint="chapter.fingerprint"
                     :folder-id="chapter.folderId"
                     :title="mangaTitle(chapter)"
+                    @open-transfers="uploadStore.openPanel()"
                     @error="removalError = $event"
                   />
                   <button
@@ -420,7 +451,7 @@ onMounted(loadHistory)
                   <span class="truncate">{{ chapter.deviceName }}</span>
                 </span>
                 <span
-                  v-else-if="pageNumber(chapter) === chapter.pageCount"
+                  v-else-if="isCompleted(chapter)"
                   class="absolute bottom-2 left-1.5 rounded-[1px] bg-accent px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-accent-fg"
                 >
                   DONE
@@ -446,7 +477,7 @@ onMounted(loadHistory)
                   {{ mangaSubtitle(chapter) }}
                 </p>
                 <div class="flex items-center justify-between gap-2 pt-1 font-mono text-[10px] font-semibold text-fg-subtle tabular-nums">
-                  <span>P.{{ pageNumber(chapter) }}/{{ chapter.pageCount }}</span>
+                  <span>{{ progressText(chapter) }}</span>
                   <span class="text-accent">{{ progress(chapter) }}%</span>
                 </div>
               </div>

@@ -145,12 +145,16 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("DELETE /api/manga/{id}", WithAuth(database, log, mangaHandler.HandleMangaDelete))
 
 	mux.HandleFunc("GET /api/uploads", WithAuth(database, log, uploadHandler.HandleUploadsList))
+	mux.HandleFunc("DELETE /api/uploads", WithAuth(database, log, uploadHandler.HandleChunkedUploadCancelAll))
+	mux.HandleFunc("POST /api/uploads/pause-all", WithAuth(database, log, uploadHandler.HandleChunkedUploadPauseAll))
+	mux.HandleFunc("POST /api/uploads/resume-all", WithAuth(database, log, uploadHandler.HandleChunkedUploadResumeAll))
 	mux.HandleFunc("POST /api/uploads/check", WithAuth(database, log, uploadHandler.HandleUploadNameCheck))
 	mux.HandleFunc("POST /api/uploads/init", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadInit))
 	mux.HandleFunc("PUT /api/uploads/{id}/chunk", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadChunk))
 	mux.HandleFunc("POST /api/uploads/{id}/complete", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadComplete))
 	mux.HandleFunc("GET /api/uploads/{id}/status", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadStatus))
 	mux.HandleFunc("POST /api/uploads/{id}/pause", WithAuth(database, log, uploadHandler.HandleChunkedUploadPause))
+	mux.HandleFunc("POST /api/uploads/{id}/resume", WithAuth(database, log, uploadHandler.HandleChunkedUploadResume))
 	mux.HandleFunc("DELETE /api/uploads/{id}", WithAuth(database, log, uploadHandler.HandleChunkedUploadCancel))
 
 	mux.HandleFunc("GET /api/logs", WithAuth(database, log, logHandler.HandleSnapshot))
@@ -173,10 +177,10 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 func SetupLANRoutes(database *db.DB, log *logger.Logger, library *lanlibrary.Library) http.Handler {
 	mux := http.NewServeMux()
 	auth := &handler.AuthHandler{DB: database, Log: log, LAN: true}
-	lan := &handler.LANHandler{DB: database, Log: log, OpenLANArchive: library.Open}
+	lan := &handler.LANHandler{DB: database, Log: log, OpenLANArchive: library.Open, OpenLANFile: library.OpenFile}
 	setupReadingRoutes(mux, database, log,
 		auth,
-		&handler.MangaHandler{DB: database, Log: log, OpenLANArchive: library.Open},
+		&handler.MangaHandler{DB: database, Log: log, OpenLANArchive: library.Open, OpenLANFile: library.OpenFile},
 		&handler.FolderHandler{DB: database, Log: log, LAN: true},
 		&handler.PreferencesHandler{DB: database, Log: log},
 	)
@@ -201,7 +205,9 @@ func setupReadingRoutes(mux *http.ServeMux, database *db.DB, log *logger.Logger,
 	mux.HandleFunc("GET /api/manga", requireUser(manga.HandleMangaList))
 	mux.HandleFunc("GET /api/manga/{id}/resume", requireUser(manga.HandleMangaResume))
 	mux.HandleFunc("GET /api/manga/{id}/page/{page}", requireUser(manga.HandleMangaPage))
+	mux.HandleFunc("GET /api/manga/{id}/file", requireUser(manga.HandleMangaFile))
 	mux.HandleFunc("GET /api/manga/{id}/cover", requireUser(manga.HandleMangaCover))
+	mux.HandleFunc("PUT /api/manga/{id}/cover", requireUser(manga.HandleMangaCoverUpload))
 	mux.HandleFunc("POST /api/manga/{id}/progress/{page}", requireUser(manga.HandleMangaProgress))
 	mux.HandleFunc("DELETE /api/manga/{id}/history", requireUser(manga.HandleHideMangaFromHome))
 	mux.HandleFunc("GET /api/manga/{id}/info", requireUser(manga.HandleMangaInfo))

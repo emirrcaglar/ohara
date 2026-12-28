@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { lanBridge, lanBridgeHeaders } from './lan'
+import { getMangaFileUrl } from './manga'
 
 const POSITIVE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 60_000
@@ -75,6 +76,33 @@ export function refreshLocalBridgeIfActive(): Promise<boolean> {
 
 export function getLocalBridgePageUrl(fingerprint: string, page: number): string {
   return `${lanBridge}page/${encodeURIComponent(fingerprint)}/${page}`
+}
+
+export function getLocalBridgeFileUrl(fingerprint: string): string {
+  return `${lanBridge}file/${encodeURIComponent(fingerprint)}`
+}
+
+export interface MediaFileSource {
+  url: string
+  headers?: Record<string, string>
+  withCredentials: boolean
+  isLocal: boolean
+}
+
+export function resolveMediaFileSource(id: number, fingerprint?: string): MediaFileSource {
+  if (fingerprint && hasLocalChapter(fingerprint)) {
+    return {
+      url: getLocalBridgeFileUrl(fingerprint),
+      headers: lanBridgeHeaders,
+      withCredentials: false,
+      isLocal: true,
+    }
+  }
+  return {
+    url: getMangaFileUrl(id),
+    withCredentials: true,
+    isLocal: false,
+  }
 }
 
 export async function fetchMangaPageResponse(

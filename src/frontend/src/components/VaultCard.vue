@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { BookOpen, Info, WifiOff } from 'lucide-vue-next'
+import { BookOpen, FileText, Info, WifiOff } from 'lucide-vue-next'
 import type { MangaRow } from '../types/api'
+import { getMediaFormat } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
 import DeviceUploadButton from './ui/DeviceUploadButton.vue'
+import FormatStamp from './ui/FormatStamp.vue'
 
 const props = defineProps<{
   manga: MangaRow
@@ -37,10 +39,25 @@ watch(
 
 const isOffline = computed(() => props.manga.online === false)
 const isDeviceOnly = computed(() => props.manga.id < 0)
+const format = computed(() => getMediaFormat(props.manga))
 
 const progressPercent = computed(() => {
   if (!props.manga.pageCount || props.manga.currentPage <= 0) return 0
+  if (format.value === 'epub') {
+    return Math.min(100, Math.max(1, props.manga.currentPage))
+  }
   return Math.min(100, Math.round(((props.manga.currentPage + 1) / props.manga.pageCount) * 100))
+})
+
+const progressLabel = computed(() => {
+  if (format.value === 'epub') {
+    if (props.manga.currentPage >= 100) return 'DONE'
+    if (props.manga.currentPage > 0) return `${props.manga.currentPage}%`
+    return 'BOOK'
+  }
+  return props.manga.currentPage > 0
+    ? `P.${props.manga.currentPage + 1}/${props.manga.pageCount}P`
+    : `${props.manga.pageCount}P`
 })
 
 const sourceSummary = computed(() => {
@@ -93,6 +110,33 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
         @error="coverFailed = true"
       />
       <div
+        v-else-if="format !== 'cbz' && !isOffline"
+        class="flex h-full w-full flex-col justify-between bg-surface p-3 text-left"
+        style="
+          background-image: linear-gradient(to bottom, transparent 96%, var(--border) 96%);
+          background-size: 100% 18px;
+        "
+      >
+        <div class="flex items-center justify-between border-b border-line-strong pb-1.5">
+          <FileText
+            v-if="format === 'pdf'"
+            class="h-3.5 w-3.5 text-fg-muted"
+            :stroke-width="2"
+            aria-hidden="true"
+          />
+          <BookOpen v-else class="h-3.5 w-3.5 text-accent" :stroke-width="2" aria-hidden="true" />
+          <span class="font-mono text-[8px] font-bold uppercase tracking-[0.16em] text-fg-subtle">
+            OHARA PRESS
+          </span>
+        </div>
+        <p class="my-auto line-clamp-4 font-display text-xs font-bold uppercase leading-snug tracking-tight text-fg">
+          {{ mangaTitle(manga) }}
+        </p>
+        <div class="border-t border-line pt-1 font-mono text-[9px] font-bold uppercase tracking-wider text-fg-subtle">
+          {{ format === 'pdf' ? `${manga.pageCount}P DOC` : 'EPUB' }}
+        </div>
+      </div>
+      <div
         v-else
         class="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-fg-subtle"
       >
@@ -103,12 +147,15 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
         </span>
       </div>
 
-      <span
-        v-if="typeof index === 'number'"
-        class="pointer-events-none absolute left-1.5 top-1.5 rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
-      >
-        {{ String(index + 1).padStart(2, '0') }}
-      </span>
+      <div class="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1">
+        <span
+          v-if="typeof index === 'number'"
+          class="rounded-[1px] bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+        >
+          {{ String(index + 1).padStart(2, '0') }}
+        </span>
+        <FormatStamp :format="format" />
+      </div>
 
       <span
         v-if="isOffline"
@@ -168,7 +215,7 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
 
       <div class="mt-auto flex items-center justify-between gap-1.5 pt-1.5">
         <span class="min-w-0 truncate font-mono text-[10px] font-semibold text-fg-subtle tabular-nums">
-          {{ manga.currentPage > 0 ? `P.${manga.currentPage + 1}/` : '' }}{{ manga.pageCount }}P
+          {{ progressLabel }}
         </span>
 
         <div class="flex shrink-0 items-center gap-1">
@@ -202,6 +249,10 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
         class="mt-2 space-y-1.5 rounded-[2px] border border-line-strong bg-elevated p-2.5 text-[11px] text-fg-muted"
         @click.stop
       >
+        <div>
+          <dt class="section-stamp text-[9px]">Format</dt>
+          <dd class="mt-0.5"><FormatStamp :format="format" /></dd>
+        </div>
         <div>
           <dt class="section-stamp text-[9px]">File</dt>
           <dd class="break-all font-mono text-[10px] text-fg">{{ manga.fileName || manga.title }}</dd>

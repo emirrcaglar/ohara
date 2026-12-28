@@ -4,6 +4,8 @@ export interface UploadResponse {
   success: boolean
   filename: string
   folderId: number | null
+  mangaId?: number
+  indexed?: boolean
   indexing?: string
 }
 
@@ -27,16 +29,19 @@ export interface PendingUpload {
   totalChunks: number
   uploadedChunks: number[]
   uploadedCount: number
-  status: 'active' | 'paused' | 'failed' | 'assembling'
+  status: 'queued' | 'active' | 'paused' | 'failed' | 'assembling'
   complete: boolean
   createdAt: string
   updatedAt: string
   folderId: number | null
+  error?: string
 }
 
 interface PendingUploadsResponse {
   uploads: PendingUpload[]
 }
+
+const CHUNK_RETRY_DELAYS_MS = [600, 1500]
 
 export async function checkUploadNames(filenames: string[]): Promise<string[]> {
   const response = await fetchJson<{ existing: string[] }>(`${API_BASE}/uploads/check`, {
@@ -55,11 +60,27 @@ export async function pauseUpload(uploadId: string): Promise<void> {
   await fetchJson(`${API_BASE}/uploads/${uploadId}/pause`, { method: 'POST' })
 }
 
+export async function pauseAllUploads(): Promise<{ ok: boolean; paused: number }> {
+  return fetchJson(`${API_BASE}/uploads/pause-all`, { method: 'POST' })
+}
+
+export async function resumeUpload(uploadId: string): Promise<void> {
+  await fetchJson(`${API_BASE}/uploads/${uploadId}/resume`, { method: 'POST' })
+}
+
+export async function resumeAllUploads(): Promise<{ ok: boolean; resumed: number }> {
+  return fetchJson(`${API_BASE}/uploads/resume-all`, { method: 'POST' })
+}
+
 export async function cancelUpload(uploadId: string): Promise<void> {
   await fetchJson(`${API_BASE}/uploads/${uploadId}`, { method: 'DELETE' })
 }
 
-export async function getUploadStatus(uploadId: string): Promise<{ status: string }> {
+export async function cancelAllUploads(): Promise<{ ok: boolean; cancelled: number }> {
+  return fetchJson(`${API_BASE}/uploads`, { method: 'DELETE' })
+}
+
+export async function getUploadStatus(uploadId: string): Promise<{ status: string; error?: string }> {
   return fetchJson(`${API_BASE}/uploads/${uploadId}/status`)
 }
 
@@ -102,30 +123,112 @@ export async function uploadFile(
   const totalChunks = init.totalChunks || Math.ceil(file.size / init.chunkSize)
   const uploadedChunks = new Set(init.uploadedChunks ?? [])
   let confirmedUploadedBytes = uploadedBytesForChunks(uploadedChunks, file.size, init.chunkSize)
-  onProgress?.(Math.round((confirmedUploadedBytes / file.size) * 100))
+  const emitProgress = (bytes: number) => {
+    if (!onProgress) return
+    const pct = Math.round((Math.min(bytes, file.size) / file.size) * 100)
+    // Reserve 100% for the finalizing/indexing step after all chunks are confirmed.
+    onProgress(Math.min(99, pct))
+  }
+  emitProgress(confirmedUploadedBytes)
 
-  for (let index = 0; index < totalChunks; index++) {
-    if (uploadedChunks.has(index)) continue
-
+  const sendChunkWithRetry = async (index: number) => {
     const start = index * init.chunkSize
     const end = Math.min(start + init.chunkSize, file.size)
     const chunk = file.slice(start, end)
 
-    if (signal?.aborted) throw new DOMException('Upload aborted', 'AbortError')
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw new DOMException('Upload aborted', 'AbortError')
+      try {
+        await uploadChunk(init.uploadId, index, chunk, signal, (chunkLoaded) => {
+          emitProgress(confirmedUploadedBytes + chunkLoaded)
+        })
+        return chunk.size
+      } catch (error) {
+        if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+          throw error
+        }
+        // Verify the local File is still readable before retrying a chunk.
+        try {
+          await chunk.slice(0, 1).arrayBuffer()
+        } catch {
+          throw new DOMException(
+            'File can no longer be read — please select it again.',
+            'NotReadableError',
+          )
+        }
+        if (attempt >= CHUNK_RETRY_DELAYS_MS.length || !isRetryableChunkError(error)) {
+          throw error
+        }
+        await waitWithAbort(CHUNK_RETRY_DELAYS_MS[attempt], signal)
+      }
+    }
+  }
 
-    await uploadChunk(init.uploadId, index, chunk, signal, (chunkLoaded) => {
-      if (!onProgress) return
-      const loaded = Math.min(confirmedUploadedBytes + chunkLoaded, file.size)
-      onProgress(Math.round((loaded / file.size) * 100))
-    })
-
+  for (let index = 0; index < totalChunks; index++) {
+    if (uploadedChunks.has(index)) continue
+    const size = await sendChunkWithRetry(index)
     uploadedChunks.add(index)
-    confirmedUploadedBytes += chunk.size
-    onProgress?.(Math.round((confirmedUploadedBytes / file.size) * 100))
+    confirmedUploadedBytes += size
+    emitProgress(confirmedUploadedBytes)
   }
 
   onProgress?.(100)
-  return completeUpload(init.uploadId, signal)
+  try {
+    return await completeUpload(init.uploadId, signal)
+  } catch (error) {
+    const missing = parseMissingChunks(error)
+    if (!missing || missing.length === 0) throw error
+    for (const index of missing) {
+      if (index < 0 || index >= totalChunks) continue
+      const size = await sendChunkWithRetry(index)
+      if (!uploadedChunks.has(index)) {
+        uploadedChunks.add(index)
+        confirmedUploadedBytes += size
+      }
+    }
+    onProgress?.(100)
+    return completeUpload(init.uploadId, signal)
+  }
+}
+
+function isRetryableChunkError(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  if (error instanceof ApiError) {
+    if (error.status >= 500 || error.status === 408 || error.status === 429) return true
+    if (error.status === 400 && error.message.toLowerCase().includes('size mismatch')) return true
+  }
+  return false
+}
+
+function parseMissingChunks(error: unknown): number[] | null {
+  if (!(error instanceof ApiError) || error.status !== 400) return null
+  try {
+    const parsed = JSON.parse(error.message) as { missingChunks?: unknown }
+    if (Array.isArray(parsed.missingChunks)) {
+      return parsed.missingChunks.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))
+    }
+  } catch {
+    // Ignore non-JSON error body.
+  }
+  return null
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Upload aborted', 'AbortError'))
+      return
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Upload aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function uploadedBytesForChunks(

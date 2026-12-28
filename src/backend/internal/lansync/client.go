@@ -48,12 +48,17 @@ func (c *Client) Sync(ctx context.Context, database *db.DB, localUserID int64) e
 				PageCount:   row.PageCount,
 			}
 			if row.UpdatedAt != nil && row.Progress >= 0 && row.Progress < row.PageCount {
-				batch[i].Progress = &db.ReadingProgress{Page: row.Progress, ReadAt: *row.UpdatedAt}
+				batch[i].Progress = &db.ReadingProgress{Page: row.Progress, Location: row.Location, ReadAt: *row.UpdatedAt}
 				if account.DisplayPage && c.OpenLANArchive != nil {
-					if archive, err := c.OpenLANArchive(row.ID); err == nil {
-						page := archive.DisplayPage(row.Progress)
+					if manga.FormatForPath(row.Path) == manga.FormatCBZ {
+						if archive, err := c.OpenLANArchive(row.ID); err == nil {
+							page := archive.DisplayPage(row.Progress)
+							batch[i].DisplayPage = &page
+							archive.Close()
+						}
+					} else {
+						page := row.Progress
 						batch[i].DisplayPage = &page
-						archive.Close()
 					}
 				}
 			}

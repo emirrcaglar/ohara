@@ -22,8 +22,25 @@ var (
 type PageResult struct {
 	ContentType string
 	Data        []byte
+	TotalSize   int64
+	Offset      int64
 	Status      int
 	Error       string
+}
+
+// FileRangeResult holds the response for a byte-range file read from a connected device.
+type FileRangeResult struct {
+	ContentType string
+	TotalSize   int64
+	Offset      int64
+	Data        []byte
+	Status      int
+	Error       string
+}
+
+// MaxFileChunkBytes returns the maximum payload size per remote byte-range RPC.
+func MaxFileChunkBytes() int64 {
+	return maxFileChunkBytes
 }
 
 type deviceConn struct {
@@ -228,6 +245,8 @@ func (h *Hub) ServeDevice(device *db.DeviceRow, ws *WSConn, database *db.DB, log
 			dc.deliver(header.ReqID, PageResult{
 				ContentType: header.ContentType,
 				Data:        data,
+				TotalSize:   header.TotalSize,
+				Offset:      header.Offset,
 				Status:      http.StatusOK,
 			})
 		}
@@ -249,8 +268,8 @@ func (dc *deviceConn) deliver(reqID string, res PageResult) {
 	}
 }
 
-// RequestUpload instructs an online device to upload a local CBZ through the standard chunked upload API.
-func (h *Hub) RequestUpload(deviceID int64, fingerprint string, folderID *int64) error {
+// RequestUpload instructs an online device to upload a local media file through the standard chunked upload API.
+func (h *Hub) RequestUpload(deviceID int64, fingerprint string, folderID *int64, uploadID string) error {
 	h.mu.RLock()
 	dc := h.conns[deviceID]
 	h.mu.RUnlock()
@@ -259,6 +278,7 @@ func (h *Hub) RequestUpload(deviceID int64, fingerprint string, folderID *int64)
 	}
 	payload, err := json.Marshal(ControlMessage{
 		Type:        "upload_req",
+		UploadID:    uploadID,
 		Fingerprint: fingerprint,
 		FolderID:    folderID,
 	})
@@ -274,6 +294,41 @@ func (h *Hub) RequestUpload(deviceID int64, fingerprint string, folderID *int64)
 
 // FetchPage requests a specific page image from an online device over its WebSocket tunnel.
 func (h *Hub) FetchPage(ctx context.Context, deviceID int64, fingerprint string, page int) (PageResult, error) {
+	return h.sendDeviceRequest(ctx, deviceID, ControlMessage{
+		Type:        "page_req",
+		Fingerprint: fingerprint,
+		Page:        page,
+	})
+}
+
+// FetchFileRange requests a byte range (or metadata when length == 0) from an online device.
+func (h *Hub) FetchFileRange(ctx context.Context, deviceID int64, fingerprint string, offset, length int64) (FileRangeResult, error) {
+	if length < 0 {
+		length = 0
+	}
+	if length > maxFileChunkBytes {
+		length = maxFileChunkBytes
+	}
+	res, err := h.sendDeviceRequest(ctx, deviceID, ControlMessage{
+		Type:        "file_req",
+		Fingerprint: fingerprint,
+		Offset:      offset,
+		Length:      length,
+	})
+	if err != nil {
+		return FileRangeResult{}, err
+	}
+	return FileRangeResult{
+		ContentType: res.ContentType,
+		TotalSize:   res.TotalSize,
+		Offset:      res.Offset,
+		Data:        res.Data,
+		Status:      res.Status,
+		Error:       res.Error,
+	}, nil
+}
+
+func (h *Hub) sendDeviceRequest(ctx context.Context, deviceID int64, msg ControlMessage) (PageResult, error) {
 	h.mu.RLock()
 	dc := h.conns[deviceID]
 	h.mu.RUnlock()
@@ -284,6 +339,7 @@ func (h *Hub) FetchPage(ctx context.Context, deviceID int64, fingerprint string,
 	var idBytes [12]byte
 	_, _ = rand.Read(idBytes[:])
 	reqID := hex.EncodeToString(idBytes[:])
+	msg.ReqID = reqID
 
 	ch := make(chan PageResult, 1)
 	dc.mu.Lock()
@@ -302,12 +358,7 @@ func (h *Hub) FetchPage(ctx context.Context, deviceID int64, fingerprint string,
 		dc.mu.Unlock()
 	}()
 
-	reqBytes, err := json.Marshal(ControlMessage{
-		Type:        "page_req",
-		ReqID:       reqID,
-		Fingerprint: fingerprint,
-		Page:        page,
-	})
+	reqBytes, err := json.Marshal(msg)
 	if err != nil {
 		return PageResult{}, err
 	}

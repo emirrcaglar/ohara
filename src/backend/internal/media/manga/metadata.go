@@ -46,6 +46,19 @@ func ParseFilename(path string) (string, Metadata) {
 	}
 }
 
+// ParseSeriesMetadata returns the parsed series title and release metadata for path.
+// For CBZ archives it preserves legacy series-folder grouping; for standalone EPUB/PDF
+// files without a volume or chapter number, seriesTitle is cleared to avoid creating
+// single-item folders.
+func ParseSeriesMetadata(path string) (string, Metadata) {
+	seriesTitle, metadata := ParseFilename(path)
+	format := FormatForPath(path)
+	if (format == FormatEPUB || format == FormatPDF) && metadata.Volume == nil && metadata.Chapter == nil {
+		seriesTitle = ""
+	}
+	return seriesTitle, metadata
+}
+
 func numberRange(value *chaptr.NumberRange) *NumberRange {
 	if value == nil {
 		return nil

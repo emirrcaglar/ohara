@@ -13,9 +13,21 @@ export async function fetchMangaInfo(id: number): Promise<MangaInfo> {
   return fetchJson<MangaInfo>(`${API_BASE}/manga/${id}/info`)
 }
 
-export async function saveMangaProgress(id: number, page: number): Promise<void> {
+export interface SaveProgressOptions {
+  location?: string
+  pageCount?: number
+}
+
+export async function saveMangaProgress(
+  id: number,
+  page: number,
+  options?: SaveProgressOptions,
+): Promise<void> {
+  const hasBody =
+    options && (typeof options.location === 'string' || (options.pageCount && options.pageCount > 0))
   await fetchJson<void>(`${API_BASE}/manga/${id}/progress/${page}`, {
     method: 'POST',
+    ...(hasBody ? { body: JSON.stringify(options) } : {}),
   })
 }
 
@@ -47,6 +59,22 @@ export function getMangaPageUrl(id: number, page: number): string {
   return `${API_BASE}/manga/${id}/page/${page}?representation=original`
 }
 
+export function getMangaFileUrl(id: number): string {
+  return `${API_BASE}/manga/${id}/file`
+}
+
 export function getMangaCoverUrl(id: number): string {
   return `${API_BASE}/manga/${id}/cover`
+}
+
+export async function uploadMangaCover(id: number, blob: Blob): Promise<void> {
+  const response = await fetch(`${API_BASE}/manga/${id}/cover`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': blob.type || 'image/jpeg' },
+    body: blob,
+  })
+  if (!response.ok) {
+    throw new Error(`Cover upload failed (${response.status})`)
+  }
 }

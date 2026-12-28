@@ -17,6 +17,7 @@ type MangaRow struct {
 	Title          string
 	PageCount      int
 	Progress       int
+	Location       string
 	UpdatedAt      *time.Time
 	HiddenFromHome bool
 	SeriesTitle    string
@@ -44,7 +45,7 @@ func (db *DB) IndexedMangaPaths() (map[string]struct{}, error) {
 
 func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 	rows, err := db.Query(`
-		SELECT m.id, m.path, m.folder_id, m.title, m.page_count, COALESCE(p.page, 0), p.updated_at,
+		SELECT m.id, m.path, m.folder_id, m.title, m.page_count, COALESCE(p.page, 0), COALESCE(p.location, ''), p.updated_at,
 		       m.series_title, m.metadata_json, m.parser_version, COALESCE(p.hidden_from_home, 0)
 		FROM manga m
 		LEFT JOIN manga_progress p ON p.manga_id = m.id AND p.user_id = ?
@@ -61,7 +62,7 @@ func (db *DB) ListManga(userID int64) ([]MangaRow, error) {
 		var m MangaRow
 		var folderID sql.NullInt64
 		var metadataJSON string
-		if err := rows.Scan(&m.ID, &m.Path, &folderID, &m.Title, &m.PageCount, &m.Progress, &m.UpdatedAt,
+		if err := rows.Scan(&m.ID, &m.Path, &folderID, &m.Title, &m.PageCount, &m.Progress, &m.Location, &m.UpdatedAt,
 			&m.SeriesTitle, &metadataJSON, &m.ParserVersion, &m.HiddenFromHome); err != nil {
 			return nil, err
 		}
@@ -98,11 +99,12 @@ func (db *DB) GetMangaByID(id int64) (*MangaRow, error) {
 
 // ChapterSummary contains the fields the library uses to order releases.
 type ChapterSummary struct {
-	ID        int64           `json:"id"`
-	Title     string          `json:"title"`
-	FileName  string          `json:"fileName"`
-	Metadata  *manga.Metadata `json:"metadata"`
-	PageCount int             `json:"pageCount"`
+	ID            int64           `json:"id"`
+	Title         string          `json:"title"`
+	FileName      string          `json:"fileName"`
+	FileExtension string          `json:"fileExtension,omitempty"`
+	Metadata      *manga.Metadata `json:"metadata"`
+	PageCount     int             `json:"pageCount"`
 }
 
 func (db *DB) MangaChapters(current *MangaRow) ([]ChapterSummary, error) {
@@ -128,6 +130,7 @@ func (db *DB) MangaChapters(current *MangaRow) ([]ChapterSummary, error) {
 			return nil, err
 		}
 		chapter.FileName = filepath.Base(path)
+		chapter.FileExtension = filepath.Ext(path)
 		chapters = append(chapters, chapter)
 	}
 	return chapters, rows.Err()
@@ -144,9 +147,9 @@ func (db *DB) GetMangaProgress(userID, mangaID int64) (int, error) {
 func (db *DB) GetMangaReadingProgress(userID, mangaID int64) (*ReadingProgress, error) {
 	var progress ReadingProgress
 	err := db.QueryRow(
-		`SELECT page, updated_at FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
+		`SELECT page, COALESCE(location, ''), updated_at FROM manga_progress WHERE user_id = ? AND manga_id = ?`,
 		userID, mangaID,
-	).Scan(&progress.Page, &progress.ReadAt)
+	).Scan(&progress.Page, &progress.Location, &progress.ReadAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -157,11 +160,27 @@ func (db *DB) GetMangaReadingProgress(userID, mangaID int64) (*ReadingProgress, 
 }
 
 func (db *DB) UpsertMangaProgress(userID, mangaID int64, page int) error {
+	return db.UpsertMangaProgressWithLocation(userID, mangaID, page, "")
+}
+
+func (db *DB) UpsertMangaProgressWithLocation(userID, mangaID int64, page int, location string) error {
 	_, err := db.Exec(`
-		INSERT INTO manga_progress (user_id, manga_id, page, updated_at)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT (user_id, manga_id) DO UPDATE SET page = excluded.page, updated_at = excluded.updated_at, hidden_from_home = 0
-	`, userID, mangaID, page, time.Now().UTC())
+		INSERT INTO manga_progress (user_id, manga_id, page, location, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, manga_id) DO UPDATE SET
+			page = excluded.page,
+			location = CASE WHEN excluded.location != '' THEN excluded.location ELSE manga_progress.location END,
+			updated_at = excluded.updated_at,
+			hidden_from_home = 0
+	`, userID, mangaID, page, location, time.Now().UTC())
+	return err
+}
+
+func (db *DB) UpdateMangaPageCount(id int64, pageCount int) error {
+	if pageCount <= 0 {
+		return nil
+	}
+	_, err := db.Exec(`UPDATE manga SET page_count = ? WHERE id = ? AND ? > 0`, pageCount, id, pageCount)
 	return err
 }
 

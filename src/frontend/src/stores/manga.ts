@@ -40,12 +40,18 @@ export const useMangaStore = defineStore('manga', () => {
     }
   }
 
-  async function updateProgress(id: number, page: number) {
+  async function updateProgress(
+    id: number,
+    page: number,
+    options?: { location?: string; pageCount?: number },
+  ) {
     try {
-      await saveMangaProgress(id, page)
+      await saveMangaProgress(id, page, options)
       const item = items.value.find((m) => m.id === id)
       if (item) {
         item.currentPage = page
+        if (options?.location) item.location = options.location
+        if (options?.pageCount && options.pageCount > 0) item.pageCount = options.pageCount
       }
     } catch (e) {
       console.error('Failed to save progress:', e)

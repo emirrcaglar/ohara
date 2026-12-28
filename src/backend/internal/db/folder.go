@@ -215,7 +215,7 @@ func (db *DB) DeleteFolder(id int64) (bool, error) {
 	for _, query := range []string{
 		`DELETE FROM manga_progress WHERE manga_id IN (SELECT id FROM manga WHERE folder_id IN (SELECT id FROM descendants))`,
 		`DELETE FROM manga WHERE folder_id IN (SELECT id FROM descendants)`,
-		`DELETE FROM upload_sessions WHERE lower(substr(filename, -4)) = '.cbz' AND folder_id IN (SELECT id FROM descendants)`,
+		`DELETE FROM upload_sessions WHERE ` + supportedUploadExtSQL + ` AND folder_id IN (SELECT id FROM descendants)`,
 	} {
 		if _, err := tx.Exec(descendants+query, id); err != nil {
 			return false, err

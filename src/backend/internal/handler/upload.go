@@ -10,6 +10,7 @@ import (
 	"ohara/src/internal/db"
 	"ohara/src/internal/devicesync"
 	"ohara/src/internal/logger"
+	"ohara/src/internal/media/manga"
 	"ohara/src/internal/scanner"
 	"os"
 	"path/filepath"
@@ -19,23 +20,65 @@ import (
 	"time"
 )
 
-type UploadHandler struct {
-	DB      *db.DB
-	sc      *scanner.Scanner
-	Log     *logger.Logger
-	Hub     *devicesync.Hub
-	dataDir string
-	// Bound lock storage while serializing writes/finalization for each upload.
-	uploadLocks [64]sync.Mutex
-	nameLocks   [64]sync.Mutex
+type lockEntry struct {
+	mu   sync.Mutex
+	refs int
 }
 
-func NewUploadHandler(db *db.DB, sc *scanner.Scanner, log *logger.Logger, dataDir string) *UploadHandler {
-	return &UploadHandler{DB: db, sc: sc, Log: log, dataDir: dataDir}
+type keyedLocker struct {
+	mu    sync.Mutex
+	locks map[string]*lockEntry
+}
+
+func (l *keyedLocker) lock(key string) func() {
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = make(map[string]*lockEntry)
+	}
+	entry, ok := l.locks[key]
+	if !ok {
+		entry = &lockEntry{}
+		l.locks[key] = entry
+	}
+	entry.refs++
+	l.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(l.locks, key)
+		}
+		l.mu.Unlock()
+	}
+}
+
+type UploadHandler struct {
+	DB          *db.DB
+	sc          *scanner.Scanner
+	Log         *logger.Logger
+	Hub         *devicesync.Hub
+	dataDir     string
+	uploadLocks keyedLocker
+	nameLocks   keyedLocker
+}
+
+func NewUploadHandler(database *db.DB, sc *scanner.Scanner, log *logger.Logger, dataDir string) *UploadHandler {
+	if database != nil {
+		if err := database.ResetStaleAssemblingUploads(); err != nil && log != nil {
+			log.Warn("[upload] failed to reset stale assembling uploads err=%v", err)
+		}
+		if err := database.CancelStaleQueuedUploads(); err != nil && log != nil {
+			log.Warn("[upload] failed to cancel stale queued uploads err=%v", err)
+		}
+	}
+	return &UploadHandler{DB: database, sc: sc, Log: log, dataDir: dataDir}
 }
 
 const (
-	DefaultUploadChunkSize = 8 << 20
+	DefaultUploadChunkSize = 4 << 20
 	MaxUploadChunkSize     = 16 << 20
 	MaxUploadSize          = 5 << 30
 )
@@ -74,16 +117,12 @@ func (h *UploadHandler) HandleUploadsList(w http.ResponseWriter, r *http.Request
 	items := make([]map[string]any, 0, len(sessions))
 	for _, pending := range sessions {
 		session := pending.UploadSession
-		if err := h.reconcileUploadChunks(&session); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
 		uploaded, err := h.DB.ListUploadChunkIndexes(session.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		items = append(items, map[string]any{
+		item := map[string]any{
 			"uploadId":       session.ID,
 			"filename":       session.Filename,
 			"profile":        session.Profile,
@@ -95,10 +134,14 @@ func (h *UploadHandler) HandleUploadsList(w http.ResponseWriter, r *http.Request
 			"uploadedCount":  len(uploaded),
 			"status":         session.Status,
 			"folderId":       session.FolderID,
-			"complete":       int64(len(uploaded)) == session.TotalChunks,
+			"complete":       session.Status != db.UploadStatusQueued && session.TotalChunks > 0 && int64(len(uploaded)) == session.TotalChunks,
 			"createdAt":      session.CreatedAt,
 			"updatedAt":      session.UpdatedAt,
-		})
+		}
+		if session.ErrorMessage.Valid && session.ErrorMessage.String != "" {
+			item["error"] = session.ErrorMessage.String
+		}
+		items = append(items, item)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"uploads": items})
@@ -175,6 +218,27 @@ func (h *UploadHandler) HandleChunkedUploadInit(w http.ResponseWriter, r *http.R
 		session, err = h.DB.GetUploadSession(req.UploadID, user.ID)
 	} else {
 		session, err = h.DB.FindResumableUploadSession(user.ID, fileName, req.Size, req.LastModified, req.Profile, req.FolderID)
+		if err == nil && session == nil && strings.HasPrefix(req.Profile, "device:") {
+			// Backwards compatibility with older companions that do not send uploadId:
+			// claim the server-queued session or skip if the user cancelled it.
+			pending, pendingErr := h.DB.FindPendingDeviceUploadSession(user.ID, req.Profile)
+			if pendingErr != nil {
+				err = pendingErr
+			} else if pending != nil && pending.Status == db.UploadStatusPaused {
+				http.Error(w, "upload paused", http.StatusConflict)
+				return
+			} else if pending != nil && pending.Status == db.UploadStatusQueued {
+				session = pending
+			} else if pending == nil {
+				latestStatus, statusErr := h.DB.LatestDeviceUploadStatus(user.ID, req.Profile)
+				if statusErr != nil {
+					err = statusErr
+				} else if latestStatus == db.UploadStatusCancelled {
+					http.Error(w, "upload not found", http.StatusNotFound)
+					return
+				}
+			}
+		}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -184,9 +248,10 @@ func (h *UploadHandler) HandleChunkedUploadInit(w http.ResponseWriter, r *http.R
 		http.Error(w, "upload not found", http.StatusNotFound)
 		return
 	}
+	activatingQueued := false
 	if session != nil {
 		defer h.lockUpload(session.ID)()
-		// Re-read after obtaining the lock: finalization may have just finished.
+		// Re-read after obtaining the lock: finalization or cancellation may have just finished.
 		session, err = h.DB.GetUploadSession(session.ID, user.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -196,22 +261,39 @@ func (h *UploadHandler) HandleChunkedUploadInit(w http.ResponseWriter, r *http.R
 			http.Error(w, "upload not found", http.StatusNotFound)
 			return
 		}
-		sameFolder := (session.FolderID == nil && req.FolderID == nil) ||
-			(session.FolderID != nil && req.FolderID != nil && *session.FolderID == *req.FolderID)
-		if session.Filename != fileName || session.Size != req.Size || session.LastModified != req.LastModified || session.Profile != req.Profile || !sameFolder {
-			http.Error(w, "source file or destination changed", http.StatusConflict)
+		if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
+			http.Error(w, "upload paused", http.StatusConflict)
 			return
 		}
-		if session.Status == db.UploadStatusComplete {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"uploadId": session.ID, "status": session.Status, "folderId": session.FolderID,
-				"chunkSize": session.ChunkSize, "totalChunks": session.TotalChunks,
-				"uploadedChunks": []int{}, "resumed": true,
-			})
-			return
+		if session.Status == db.UploadStatusQueued {
+			if req.Profile != "" && session.Profile != req.Profile {
+				http.Error(w, "source file or destination changed", http.StatusConflict)
+				return
+			}
+			// A previously paused device upload returns to queued when resumed so we keep its chunks.
+			if session.Size > 0 && session.Size == req.Size && session.LastModified == req.LastModified {
+				activatingQueued = false
+			} else {
+				activatingQueued = true
+			}
+		} else {
+			sameFolder := (session.FolderID == nil && req.FolderID == nil) ||
+				(session.FolderID != nil && req.FolderID != nil && *session.FolderID == *req.FolderID)
+			if session.Filename != fileName || session.Size != req.Size || session.LastModified != req.LastModified || session.Profile != req.Profile || !sameFolder {
+				http.Error(w, "source file or destination changed", http.StatusConflict)
+				return
+			}
+			if session.Status == db.UploadStatusComplete {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"uploadId": session.ID, "status": session.Status, "folderId": session.FolderID,
+					"chunkSize": session.ChunkSize, "totalChunks": session.TotalChunks,
+					"uploadedChunks": []int{}, "resumed": true,
+				})
+				return
+			}
 		}
 	}
-	// Reserve the name under a lock before creating a session. A second client
+	// Reserve the name under a lock before creating or activating a session. A second client
 	// cannot start a conflicting upload while the first is still in progress.
 	defer h.lockUploadName(fileName)()
 	excludeID := ""
@@ -245,6 +327,25 @@ func (h *UploadHandler) HandleChunkedUploadInit(w http.ResponseWriter, r *http.R
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+	} else if activatingQueued {
+		targetPath := h.defaultTargetPath(fileName)
+		totalChunks := totalChunksForSize(req.Size, DefaultUploadChunkSize)
+		destFolder := req.FolderID
+		if destFolder == nil {
+			destFolder = session.FolderID
+		}
+		if err := h.DB.ActivateQueuedUploadSession(session.ID, fileName, req.Size, req.LastModified, DefaultUploadChunkSize, totalChunks, targetPath, destFolder); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		session.Filename = fileName
+		session.Size = req.Size
+		session.LastModified = req.LastModified
+		session.ChunkSize = DefaultUploadChunkSize
+		session.TotalChunks = totalChunks
+		session.TargetPath = targetPath
+		session.FolderID = destFolder
+		session.Status = db.UploadStatusActive
 	} else {
 		resumed = true
 		if err := h.reconcileUploadChunks(session); err != nil {
@@ -294,24 +395,10 @@ func (h *UploadHandler) HandleChunkedUploadChunk(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid upload id", http.StatusBadRequest)
 		return
 	}
-	defer h.lockUpload(uploadID)()
 
 	user := GetUser(r.Context())
 	if user == nil {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-	session, err := h.DB.GetUploadSession(uploadID, user.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if session == nil || session.Status == db.UploadStatusCancelled || session.Status == db.UploadStatusComplete {
-		http.Error(w, "upload not found", http.StatusNotFound)
-		return
-	}
-	if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
-		http.Error(w, "upload paused", http.StatusConflict)
 		return
 	}
 
@@ -320,68 +407,125 @@ func (h *UploadHandler) HandleChunkedUploadChunk(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid X-Chunk-Index", http.StatusBadRequest)
 		return
 	}
+
+	// Snapshot session state briefly without holding the lock across network I/O.
+	unlock := h.lockUpload(uploadID)
+	session, err := h.DB.GetUploadSession(uploadID, user.ID)
+	if err != nil {
+		unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if session == nil || session.Status == db.UploadStatusCancelled || session.Status == db.UploadStatusComplete {
+		unlock()
+		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
+		unlock()
+		http.Error(w, "upload paused", http.StatusConflict)
+		return
+	}
 	if int64(chunkIndex) >= session.TotalChunks {
+		unlock()
 		http.Error(w, "chunk index out of range", http.StatusBadRequest)
 		return
 	}
-
-	limit := MaxUploadChunkSize + 1
+	expectedSize := expectedUploadChunkSize(session, chunkIndex)
+	chunksDir := h.chunkedUploadChunksDir(uploadID)
 	chunkPath := h.chunkedUploadChunkPath(uploadID, chunkIndex)
-	tmpPath := chunkPath + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(chunkPath), 0o755); err != nil {
+	unlock()
+
+	if err := os.MkdirAll(chunksDir, 0o755); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	dst, err := os.Create(tmpPath)
+	dst, err := os.CreateTemp(chunksDir, fmt.Sprintf("%06d-*.tmp", chunkIndex))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	written, copyErr := io.Copy(dst, io.LimitReader(r.Body, int64(limit)))
+	tmpPath := dst.Name()
+	limit := int64(MaxUploadChunkSize) + 1
+	written, copyErr := io.Copy(dst, io.LimitReader(r.Body, limit))
 	if copyErr == nil {
 		copyErr = dst.Sync()
 	}
 	closeErr := dst.Close()
 	if copyErr != nil {
 		_ = os.Remove(tmpPath)
-		_ = h.DB.FailUploadSession(uploadID, copyErr)
+		if r.Context().Err() != nil {
+			http.Error(w, "Chunk upload interrupted", http.StatusRequestTimeout)
+			return
+		}
 		http.Error(w, copyErr.Error(), http.StatusInternalServerError)
 		return
 	}
 	if closeErr != nil {
 		_ = os.Remove(tmpPath)
-		_ = h.DB.FailUploadSession(uploadID, closeErr)
 		http.Error(w, closeErr.Error(), http.StatusInternalServerError)
 		return
 	}
 	if written > MaxUploadChunkSize {
 		_ = os.Remove(tmpPath)
-		err := fmt.Errorf("chunk too large")
-		_ = h.DB.FailUploadSession(uploadID, err)
-		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		http.Error(w, "Chunk exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if written != expectedUploadChunkSize(session, chunkIndex) {
+	if written != expectedSize {
 		_ = os.Remove(tmpPath)
-		http.Error(w, "chunk size mismatch", http.StatusBadRequest)
+		http.Error(w, "Chunk size mismatch; please retry", http.StatusBadRequest)
+		return
+	}
+
+	unlock = h.lockUpload(uploadID)
+	session, err = h.DB.GetUploadSession(uploadID, user.ID)
+	if err != nil {
+		unlock()
+		_ = os.Remove(tmpPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if session == nil || session.Status == db.UploadStatusCancelled {
+		unlock()
+		_ = os.Remove(tmpPath)
+		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
+	if session.Status == db.UploadStatusComplete {
+		unlock()
+		_ = os.Remove(tmpPath)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
+		unlock()
+		_ = os.Remove(tmpPath)
+		http.Error(w, "upload paused", http.StatusConflict)
 		return
 	}
 	if err := os.Rename(tmpPath, chunkPath); err != nil {
+		unlock()
 		_ = os.Remove(tmpPath)
-		_ = h.DB.FailUploadSession(uploadID, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if err := h.DB.UpsertUploadChunk(uploadID, chunkIndex, written, chunkPath); err != nil {
+		unlock()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := h.DB.UpdateUploadSessionStatus(uploadID, db.UploadStatusActive); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if session.Status != db.UploadStatusPaused {
+		if err := h.DB.UpdateUploadSessionStatus(uploadID, db.UploadStatusActive); err != nil {
+			unlock()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
-	if strings.HasPrefix(session.Profile, "device:") && h.Hub != nil {
+	isDeviceUpload := strings.HasPrefix(session.Profile, "device:")
+	unlock()
+
+	if isDeviceUpload && h.Hub != nil {
 		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
 	}
 
@@ -452,41 +596,79 @@ func (h *UploadHandler) HandleChunkedUploadComplete(w http.ResponseWriter, r *ht
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := h.assembleChunkedUpload(session, targetPath); err != nil {
+	tmpTarget := targetPath + ".upload-" + uploadID + ".tmp"
+	if err := h.assembleChunkedUploadTo(session, tmpTarget); err != nil {
 		_ = h.DB.FailUploadSession(uploadID, err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+
+	f, err := os.Open(tmpTarget)
+	if err != nil {
+		_ = os.Remove(tmpTarget)
+		_ = h.DB.FailUploadSession(uploadID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to open assembled file"})
+		return
+	}
+	info, err := manga.InspectFile(r.Context(), f, session.Filename)
+	if err != nil {
+		_ = os.Remove(tmpTarget)
+		friendly := friendlyInspectError(session.Filename, err)
+		_ = h.DB.FailUploadSession(uploadID, fmt.Errorf("%s", friendly))
+		_ = h.DB.DeleteUploadChunks(uploadID)
+		_ = os.RemoveAll(h.chunkedUploadDir(uploadID))
+		if h.Log != nil {
+			h.Log.Warn("[upload] invalid file id=%s name=%s err=%v", uploadID, session.Filename, err)
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"code":  "invalid_file",
+			"error": friendly,
+		})
+		return
+	}
+
+	if err := os.Rename(tmpTarget, targetPath); err != nil {
+		_ = os.Remove(tmpTarget)
+		_ = h.DB.FailUploadSession(uploadID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to save uploaded file"})
+		return
+	}
+
+	isDeviceUpload := strings.HasPrefix(session.Profile, "device:")
+	mangaID, err := h.sc.IndexInspected(targetPath, session.FolderID, info, isDeviceUpload)
+	if err != nil {
+		_ = os.Remove(targetPath)
+		_ = h.DB.FailUploadSession(uploadID, err)
+		if h.Log != nil {
+			h.Log.Error("[upload] index failed id=%s path=%s err=%v", uploadID, targetPath, err)
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to add file to library"})
+		return
+	}
+
 	if err := h.DB.CompleteUploadSession(uploadID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	_ = h.DB.DeleteUploadChunks(uploadID)
+	_ = os.RemoveAll(h.chunkedUploadDir(uploadID))
 
 	if h.Log != nil {
-		h.Log.Info("[upload] chunked complete id=%s name=%s path=%s", uploadID, session.Filename, targetPath)
+		h.Log.Info("[upload] chunked complete id=%s name=%s manga_id=%d path=%s", uploadID, session.Filename, mangaID, targetPath)
 	}
-	isDeviceUpload := strings.HasPrefix(session.Profile, "device:")
-	go func() {
-		defer os.RemoveAll(h.chunkedUploadDir(uploadID))
-		defer h.DB.DeleteUploadChunks(uploadID)
+	if h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "catalog"})
 		if isDeviceUpload {
-			if _, err := h.sc.IndexWithFingerprint(targetPath, session.FolderID); err != nil && h.Log != nil {
-				h.Log.Error("[upload] index failed path=%s err=%v", targetPath, err)
-			}
-			if h.Hub != nil {
-				h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "catalog"})
-				h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
-			}
-			return
+			h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
 		}
-		h.indexPath(targetPath, session.FolderID)
-	}()
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success":  true,
 		"filename": session.Filename,
 		"folderId": session.FolderID,
-		"indexing": "queued",
+		"mangaId":  mangaID,
+		"indexed":  true,
 	})
 }
 
@@ -496,6 +678,7 @@ func (h *UploadHandler) HandleChunkedUploadStatus(w http.ResponseWriter, r *http
 		http.Error(w, "invalid upload id", http.StatusBadRequest)
 		return
 	}
+	defer h.lockUpload(uploadID)()
 	user := GetUser(r.Context())
 	if user == nil {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -519,7 +702,7 @@ func (h *UploadHandler) HandleChunkedUploadStatus(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"uploadId":       session.ID,
 		"filename":       session.Filename,
 		"size":           session.Size,
@@ -531,7 +714,11 @@ func (h *UploadHandler) HandleChunkedUploadStatus(w http.ResponseWriter, r *http
 		"folderId":       session.FolderID,
 		"complete":       int64(len(uploaded)) == session.TotalChunks,
 		"missingChunks":  missingChunkIndexes(uploaded, session.TotalChunks),
-	})
+	}
+	if session.ErrorMessage.Valid && session.ErrorMessage.String != "" {
+		resp["error"] = session.ErrorMessage.String
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *UploadHandler) HandleChunkedUploadPause(w http.ResponseWriter, r *http.Request) {
@@ -562,6 +749,9 @@ func (h *UploadHandler) HandleChunkedUploadPause(w http.ResponseWriter, r *http.
 	if err := h.DB.UpdateUploadSessionStatus(uploadID, db.UploadStatusPaused); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": db.UploadStatusPaused})
 }
@@ -599,11 +789,192 @@ func (h *UploadHandler) HandleChunkedUploadCancel(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if strings.HasPrefix(session.Profile, "device:") && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (h *UploadHandler) assembleChunkedUpload(session *db.UploadSession, targetPath string) error {
-	tmpTarget := targetPath + ".tmp"
+func (h *UploadHandler) HandleChunkedUploadPauseAll(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r.Context())
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	sessions, err := h.DB.ListPendingUploadSessions(user.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	paused := 0
+	touchedDevice := false
+	for _, pending := range sessions {
+		if pending.Status != db.UploadStatusActive && pending.Status != db.UploadStatusQueued {
+			continue
+		}
+		unlock := h.lockUpload(pending.ID)
+		current, getErr := h.DB.GetUploadSession(pending.ID, user.ID)
+		if getErr == nil && current != nil && (current.Status == db.UploadStatusActive || current.Status == db.UploadStatusQueued) {
+			if err := h.DB.UpdateUploadSessionStatus(current.ID, db.UploadStatusPaused); err == nil {
+				paused++
+				if strings.HasPrefix(current.Profile, "device:") {
+					touchedDevice = true
+				}
+			}
+		}
+		unlock()
+	}
+	if touchedDevice && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": paused})
+}
+
+func (h *UploadHandler) resumeDeviceUpload(userID int64, session *db.UploadSession) (bool, error) {
+	if !strings.HasPrefix(session.Profile, "device:") {
+		return false, nil
+	}
+	if h.Hub == nil {
+		return false, devicesync.ErrDeviceOffline
+	}
+	fingerprint := strings.TrimPrefix(session.Profile, "device:")
+	deviceIDs, err := h.DB.DeviceIDsForFingerprint(userID, fingerprint)
+	if err != nil {
+		return false, err
+	}
+	var onlineID int64
+	for _, devID := range deviceIDs {
+		if h.Hub.IsOnline(devID) {
+			onlineID = devID
+			break
+		}
+	}
+	if onlineID == 0 {
+		return false, devicesync.ErrDeviceOffline
+	}
+
+	unlock := h.lockUpload(session.ID)
+	current, err := h.DB.GetUploadSession(session.ID, userID)
+	if err != nil {
+		unlock()
+		return false, err
+	}
+	if current == nil || (current.Status != db.UploadStatusPaused && current.Status != db.UploadStatusFailed) {
+		unlock()
+		return false, nil
+	}
+	if err := h.DB.UpdateUploadSessionStatus(current.ID, db.UploadStatusQueued); err != nil {
+		unlock()
+		return false, err
+	}
+	unlock()
+
+	if err := h.Hub.RequestUpload(onlineID, fingerprint, current.FolderID, current.ID); err != nil {
+		unlock = h.lockUpload(current.ID)
+		_ = h.DB.UpdateUploadSessionStatus(current.ID, db.UploadStatusPaused)
+		unlock()
+		return false, err
+	}
+	return true, nil
+}
+
+func (h *UploadHandler) HandleChunkedUploadResume(w http.ResponseWriter, r *http.Request) {
+	uploadID := r.PathValue("id")
+	if !isValidUploadID(uploadID) {
+		http.Error(w, "invalid upload id", http.StatusBadRequest)
+		return
+	}
+	user := GetUser(r.Context())
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	session, err := h.DB.GetUploadSession(uploadID, user.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if session == nil || session.Status == db.UploadStatusCancelled || session.Status == db.UploadStatusComplete {
+		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
+	resumed, err := h.resumeDeviceUpload(user.ID, session)
+	if err != nil {
+		if err == devicesync.ErrDeviceOffline {
+			http.Error(w, "Device is currently offline", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if resumed && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": db.UploadStatusQueued})
+}
+
+func (h *UploadHandler) HandleChunkedUploadResumeAll(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r.Context())
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	sessions, err := h.DB.ListPendingUploadSessions(user.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	resumed := 0
+	for i := range sessions {
+		session := sessions[i].UploadSession
+		if session.Status != db.UploadStatusPaused || !strings.HasPrefix(session.Profile, "device:") {
+			continue
+		}
+		ok, err := h.resumeDeviceUpload(user.ID, &session)
+		if err != nil {
+			continue
+		}
+		if ok {
+			resumed++
+		}
+	}
+	if resumed > 0 && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "resumed": resumed})
+}
+
+func (h *UploadHandler) HandleChunkedUploadCancelAll(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r.Context())
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	sessions, err := h.DB.ListPendingUploadSessions(user.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cancelled := 0
+	touchedDevice := false
+	for _, pending := range sessions {
+		unlock := h.lockUpload(pending.ID)
+		_ = h.DB.CancelUploadSession(pending.ID)
+		_ = h.DB.DeleteUploadChunks(pending.ID)
+		_ = os.RemoveAll(h.chunkedUploadDir(pending.ID))
+		unlock()
+		cancelled++
+		if strings.HasPrefix(pending.Profile, "device:") {
+			touchedDevice = true
+		}
+	}
+	if touchedDevice && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled})
+}
+
+func (h *UploadHandler) assembleChunkedUploadTo(session *db.UploadSession, tmpTarget string) error {
 	dst, err := os.Create(tmpTarget)
 	if err != nil {
 		return err
@@ -640,7 +1011,30 @@ func (h *UploadHandler) assembleChunkedUpload(session *db.UploadSession, targetP
 		_ = os.Remove(tmpTarget)
 		return fmt.Errorf("assembled size mismatch: got %d want %d", assembled, session.Size)
 	}
-	return os.Rename(tmpTarget, targetPath)
+	return nil
+}
+
+func friendlyInspectError(filename string, err error) string {
+	lower := strings.ToLower(err.Error())
+	switch manga.FormatForPath(filename) {
+	case manga.FormatCBZ:
+		if strings.Contains(lower, "no supported images") {
+			return "This CBZ archive contains no supported images."
+		}
+		return "This CBZ archive appears to be corrupt or invalid."
+	case manga.FormatEPUB:
+		if strings.Contains(lower, "spine is empty") {
+			return "This EPUB file contains no readable chapters."
+		}
+		return "This EPUB file appears to be corrupt or invalid."
+	case manga.FormatPDF:
+		if strings.Contains(lower, "header") {
+			return "This file is not a valid PDF document."
+		}
+		return "This PDF file appears to be corrupt or invalid."
+	default:
+		return "This file could not be validated."
+	}
 }
 
 func (h *UploadHandler) indexPath(targetPath string, folderID *int64) {
@@ -673,11 +1067,15 @@ func (h *UploadHandler) validUploadFolder(w http.ResponseWriter, folderID *int64
 }
 
 func isSupportedUploadFile(fileName string) bool {
-	return strings.EqualFold(filepath.Ext(fileName), ".cbz")
+	return manga.IsSupportedFile(fileName)
 }
 
 func (h *UploadHandler) defaultTargetPath(fileName string) string {
-	return filepath.Join(h.dataDir, "manga", fileName)
+	joined := filepath.Join(h.dataDir, "manga", fileName)
+	if abs, err := filepath.Abs(joined); err == nil {
+		return abs
+	}
+	return joined
 }
 
 func sanitizeUploadFileName(fileName string) (string, error) {
@@ -762,26 +1160,48 @@ func totalChunksForSize(size, chunkSize int64) int64 {
 }
 
 func (h *UploadHandler) reconcileUploadChunks(session *db.UploadSession) error {
-	for i := int64(0); i < session.TotalChunks; i++ {
-		chunkPath := h.chunkedUploadChunkPath(session.ID, int(i))
-		info, err := os.Stat(chunkPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				if err := h.DB.DeleteUploadChunk(session.ID, int(i)); err != nil {
-					return err
-				}
-				continue
-			}
-			return err
-		}
-		if info.IsDir() || info.Size() != expectedUploadChunkSize(session, int(i)) {
-			if err := h.DB.DeleteUploadChunk(session.ID, int(i)); err != nil {
-				return err
-			}
+	dbIndexes, err := h.DB.ListUploadChunkIndexes(session.ID)
+	if err != nil {
+		return err
+	}
+	inDB := make(map[int]struct{}, len(dbIndexes))
+	for _, idx := range dbIndexes {
+		inDB[idx] = struct{}{}
+	}
+
+	entries, err := os.ReadDir(h.chunkedUploadChunksDir(session.ID))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	onDisk := make(map[int]int64, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".part") {
 			continue
 		}
-		if err := h.DB.UpsertUploadChunk(session.ID, int(i), info.Size(), chunkPath); err != nil {
-			return err
+		numStr := strings.TrimSuffix(entry.Name(), ".part")
+		idx, parseErr := strconv.Atoi(numStr)
+		if parseErr != nil || idx < 0 || int64(idx) >= session.TotalChunks {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || info.Size() != expectedUploadChunkSize(session, idx) {
+			continue
+		}
+		onDisk[idx] = info.Size()
+	}
+
+	for idx := range inDB {
+		if _, ok := onDisk[idx]; !ok {
+			if err := h.DB.DeleteUploadChunk(session.ID, idx); err != nil {
+				return err
+			}
+		}
+	}
+	for idx, size := range onDisk {
+		if _, ok := inDB[idx]; !ok {
+			if err := h.DB.UpsertUploadChunk(session.ID, idx, size, h.chunkedUploadChunkPath(session.ID, idx)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -796,20 +1216,11 @@ func expectedUploadChunkSize(session *db.UploadSession, index int) int64 {
 }
 
 func (h *UploadHandler) lockUpload(id string) func() {
-	bucket, _ := strconv.ParseUint(id[:2], 16, 8)
-	lock := &h.uploadLocks[bucket%uint64(len(h.uploadLocks))]
-	lock.Lock()
-	return lock.Unlock
+	return h.uploadLocks.lock(id)
 }
 
 func (h *UploadHandler) lockUploadName(name string) func() {
-	var bucket uint64
-	for _, b := range []byte(strings.ToLower(name)) {
-		bucket = bucket*33 + uint64(b)
-	}
-	lock := &h.nameLocks[bucket%uint64(len(h.nameLocks))]
-	lock.Lock()
-	return lock.Unlock
+	return h.nameLocks.lock(strings.ToLower(name))
 }
 
 func (h *UploadHandler) existingUploadNames(excludeID string) (map[string]struct{}, error) {
@@ -822,17 +1233,6 @@ func (h *UploadHandler) existingUploadNames(excludeID string) (map[string]struct
 		// Imported paths may have been recorded on a different operating system.
 		name := filepath.Base(strings.ReplaceAll(path, "\\", "/"))
 		names[strings.ToLower(name)] = struct{}{}
-	}
-	// Assembly writes the target before indexing it. Include those files too,
-	// so a quick re-upload cannot overwrite media waiting to be indexed.
-	entries, err := os.ReadDir(filepath.Join(h.dataDir, "manga"))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() && isSupportedUploadFile(entry.Name()) {
-			names[strings.ToLower(entry.Name())] = struct{}{}
-		}
 	}
 	return names, nil
 }

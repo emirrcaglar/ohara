@@ -201,7 +201,7 @@ func (l *Library) Scan(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if walkErr != nil || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(name), ".cbz") {
+			if walkErr != nil || !entry.Type().IsRegular() || !manga.IsSupportedFile(name) {
 				return nil
 			}
 			if strings.ContainsAny(entry.Name(), "\\/\x00") || len(entry.Name()) > 1024 {
@@ -274,24 +274,14 @@ func (l *Library) Scan(ctx context.Context) error {
 			skipped++
 			continue
 		}
-		archive, err := manga.OpenFile(f)
-		if err != nil {
+		inspected, err := manga.InspectFile(ctx, f, c.filename)
+		if err != nil || inspected.Fingerprint == "" || inspected.PageCount == 0 {
 			skipped++
 			continue
 		}
-		if archive.PageCount == 0 {
-			archive.Close()
-			skipped++
-			continue
-		}
-		fp, err := archive.Fingerprint(ctx)
-		title := archive.Title
-		pageCount := archive.PageCount
-		archive.Close()
-		if err != nil || fp == "" {
-			skipped++
-			continue
-		}
+		fp := inspected.Fingerprint
+		title := inspected.Title
+		pageCount := inspected.PageCount
 
 		entry := cachedEntry{
 			Size:        c.info.Size(),

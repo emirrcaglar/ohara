@@ -1,9 +1,10 @@
 package scanner
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
-	"strings"
 
 	"ohara/src/internal/db"
 	"ohara/src/internal/lansync"
@@ -44,28 +45,24 @@ func (s *Scanner) Index(targetPath string) error {
 }
 
 func (s *Scanner) IndexWithFolder(targetPath string, folderID *int64) error {
-	fileType := strings.ToLower(filepath.Ext(targetPath))
-
-	if fileType != ".cbz" {
-		return fmt.Errorf("unsupported file type: %s", fileType)
+	if !manga.IsSupportedFile(targetPath) {
+		return fmt.Errorf("unsupported file type: %s", filepath.Ext(targetPath))
 	}
 	_, err := s.indexManga(targetPath, folderID, false)
 	return err
 }
 
-// IndexWithFingerprint indexes a CBZ archive and always caches its content fingerprint
-// so any matching locally streamed device chapters deduplicate immediately.
+// IndexWithFingerprint indexes a supported media file and always caches its content fingerprint
+// so any matching locally streamed device items deduplicate immediately.
 func (s *Scanner) IndexWithFingerprint(targetPath string, folderID *int64) (int64, error) {
-	fileType := strings.ToLower(filepath.Ext(targetPath))
-
-	if fileType != ".cbz" {
-		return 0, fmt.Errorf("unsupported file type: %s", fileType)
+	if !manga.IsSupportedFile(targetPath) {
+		return 0, fmt.Errorf("unsupported file type: %s", filepath.Ext(targetPath))
 	}
 	return s.indexManga(targetPath, folderID, true)
 }
 
 func (s *Scanner) Run() (int, error) {
-	matches, err := filepath.Glob(filepath.Join(s.scanDir, "*.cbz"))
+	entries, err := os.ReadDir(s.scanDir)
 	if err != nil {
 		return 0, err
 	}
@@ -76,11 +73,15 @@ func (s *Scanner) Run() (int, error) {
 	}
 
 	added := 0
-	for _, path := range matches {
+	for _, entry := range entries {
+		if entry.IsDir() || !manga.IsSupportedFile(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(s.scanDir, entry.Name())
 		absPath, err := filepath.Abs(path)
 		if err != nil {
 			if s.log != nil {
-				s.log.Warn("[scanner] skipping manga path=%s err=%v", path, err)
+				s.log.Warn("[scanner] skipping media path=%s err=%v", path, err)
 			}
 			continue
 		}
@@ -90,21 +91,22 @@ func (s *Scanner) Run() (int, error) {
 		if _, err := s.indexManga(absPath, nil, false); err == nil {
 			added++
 		} else if s.log != nil {
-			s.log.Error("[scanner] manga index failed path=%s err=%v", absPath, err)
+			s.log.Error("[scanner] media index failed path=%s err=%v", absPath, err)
 		}
 	}
 	return added, nil
 }
 
-func (s *Scanner) indexManga(absPath string, folderID *int64, forceFingerprint bool) (int64, error) {
-	archive, err := manga.Open(absPath)
-	if err != nil {
-		return 0, fmt.Errorf("indexer: skipping %s: %v", absPath, err)
+func (s *Scanner) IndexInspected(targetPath string, folderID *int64, info *manga.InspectResult, forceFingerprint bool) (int64, error) {
+	if !manga.IsSupportedFile(targetPath) {
+		return 0, fmt.Errorf("unsupported file type: %s", filepath.Ext(targetPath))
 	}
-	defer archive.Close()
-
-	seriesTitle, metadata := manga.ParseFilename(absPath)
-	id, err := s.db.InsertMangaWithMetadata(absPath, archive.Title, archive.PageCount, folderID, seriesTitle, &metadata, manga.ParserVersion)
+	absPath, err := filepath.Abs(targetPath)
+	if err != nil {
+		absPath = targetPath
+	}
+	seriesTitle, metadata := manga.ParseSeriesMetadata(absPath)
+	id, err := s.db.InsertMangaWithMetadata(absPath, info.Title, info.PageCount, folderID, seriesTitle, &metadata, manga.ParserVersion)
 	if err != nil {
 		return 0, fmt.Errorf("indexer: failed to insert %s: %v", absPath, err)
 	}
@@ -112,8 +114,16 @@ func (s *Scanner) indexManga(absPath string, folderID *int64, forceFingerprint b
 		if err := lansync.RecordAndReconcile(s.db, id, absPath); err != nil && s.log != nil {
 			s.log.Warn("[scanner] fingerprint reconciliation failed manga=%d err=%v", id, err)
 		}
-	} else if err := lansync.ReconcileUpload(s.db, id, absPath, archive.PageCount); err != nil && s.log != nil {
+	} else if err := lansync.ReconcileUpload(s.db, id, absPath, info.PageCount); err != nil && s.log != nil {
 		s.log.Warn("[scanner] LAN history reconciliation failed manga=%d err=%v", id, err)
 	}
 	return id, nil
+}
+
+func (s *Scanner) indexManga(absPath string, folderID *int64, forceFingerprint bool) (int64, error) {
+	info, err := manga.Inspect(context.Background(), absPath)
+	if err != nil {
+		return 0, fmt.Errorf("indexer: skipping %s: %v", absPath, err)
+	}
+	return s.IndexInspected(absPath, folderID, info, forceFingerprint)
 }
