@@ -12,7 +12,9 @@ import {
 } from 'lucide-vue-next'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
+import { useAuthStore } from '../stores/auth'
 import { usePreferencesStore } from '../stores/preferences'
+import DeviceUploadButton from '../components/ui/DeviceUploadButton.vue'
 import { useChapterScroll, type ChapterDirection } from '../composables/useChapterScroll'
 import { useMangaStore } from '../stores/manga'
 import { useTheme } from '../composables/useTheme'
@@ -35,6 +37,7 @@ const preferencesStore = usePreferencesStore()
 const { hasLoaded, rightToLeftSwipeForManga, scrollReadingForManga } = storeToRefs(preferencesStore)
 const { isLight, toggleTheme } = useTheme()
 
+const authStore = useAuthStore()
 const mangaStore = useMangaStore()
 const mangaId = computed(() => Number(route.query.manga))
 const totalPages = ref(Number(route.query.total) || 0)
@@ -582,6 +585,14 @@ function handlePagedWheel(event: WheelEvent) {
               <span class="hidden sm:inline">Next</span>
               <ChevronRight class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
             </button>
+
+            <DeviceUploadButton
+              v-if="!authStore.user?.lan && mangaId < 0 && !deviceOffline"
+              :manga-id="mangaId"
+              :fingerprint="chapterFingerprint || undefined"
+              :title="mangaTitleText || 'chapter'"
+              label="Upload"
+            />
 
             <button
               type="button"

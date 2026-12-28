@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Folder as FolderIcon } from 'lucide-vue-next'
+import { CloudUpload, Folder as FolderIcon } from 'lucide-vue-next'
 import type { Folder, MangaRow } from '../types/api'
 import { getMangaCoverUrl } from '../api/manga'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
@@ -11,6 +11,7 @@ const props = defineProps<{
   readOnly?: boolean
   offline?: boolean
   sourceLabel?: string
+  uploadableCount?: number
   index?: number
 }>()
 
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   rename: [folder: Folder]
   move: [folder: Folder]
   delete: [folder: Folder, anchor: ActionMenuAnchor]
+  uploadFolder: [folder: Folder]
 }>()
 
 const menuOpen = ref(false)
@@ -30,18 +32,22 @@ const hasReadingHistory = computed(() =>
   props.coverChapter?.updatedAt ? Number.isFinite(Date.parse(props.coverChapter.updatedAt)) : false,
 )
 
-const menuItems: ActionMenuItem[] = [
+const menuItems = computed<ActionMenuItem[]>(() => [
+  ...((props.uploadableCount ?? 0) > 0
+    ? [{ id: 'upload_local', label: 'Upload local', icon: 'cloud_upload' }]
+    : []),
   { id: 'rename', label: 'Rename', icon: 'edit' },
   { id: 'move', label: 'Move', icon: 'drive_file_move' },
   { id: 'delete', label: 'Delete', icon: 'delete', danger: true },
-]
+])
 
 watch(coverUrl, () => {
   coverFailed.value = false
 })
 
 function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
-  if (action === 'rename') emit('rename', props.folder)
+  if (action === 'upload_local') emit('uploadFolder', props.folder)
+  else if (action === 'rename') emit('rename', props.folder)
   else if (action === 'move') emit('move', props.folder)
   else if (action === 'delete') emit('delete', props.folder, anchor)
 }
@@ -142,5 +148,17 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
         @open-change="menuOpen = $event"
       />
     </div>
+
+    <button
+      v-else-if="(uploadableCount ?? 0) > 0"
+      type="button"
+      class="focus-ring absolute right-3.5 top-5 z-10 flex h-8 items-center gap-1 rounded-[2px] border border-line-strong bg-surface/95 px-2 font-mono text-[10px] font-bold uppercase tracking-wider text-fg transition-colors hover:border-accent hover:bg-accent hover:text-accent-fg"
+      :title="`Upload ${uploadableCount} ${uploadableCount === 1 ? 'chapter' : 'chapters'} to server`"
+      :aria-label="`Upload ${folder.name} to server`"
+      @click.stop="emit('uploadFolder', folder)"
+    >
+      <CloudUpload class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+      <span>Upload</span>
+    </button>
   </article>
 </template>

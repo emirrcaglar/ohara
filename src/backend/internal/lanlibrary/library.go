@@ -105,6 +105,26 @@ func (l *Library) OpenByFingerprint(fingerprint string) (*manga.Archive, error) 
 	return openLocalArchive(archive)
 }
 
+// OpenFileByFingerprint opens the underlying CBZ file for streaming to the server.
+func (l *Library) OpenFileByFingerprint(fingerprint string) (*os.File, fs.FileInfo, string, error) {
+	l.mu.RLock()
+	archive, ok := l.byFingerprint[fingerprint]
+	l.mu.RUnlock()
+	if !ok {
+		return nil, nil, "", fs.ErrNotExist
+	}
+	file, err := archive.root.Open(archive.name)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	info, err := file.Stat()
+	if err != nil || !unchanged(archive.info, info) {
+		file.Close()
+		return nil, nil, "", fs.ErrNotExist
+	}
+	return file, info, filepath.Base(archive.name), nil
+}
+
 func (l *Library) Catalog() []db.DeviceCatalogEntry {
 	l.mu.RLock()
 	defer l.mu.RUnlock()

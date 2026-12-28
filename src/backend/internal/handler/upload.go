@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"ohara/src/internal/db"
+	"ohara/src/internal/devicesync"
 	"ohara/src/internal/logger"
 	"ohara/src/internal/scanner"
 	"os"
@@ -22,6 +23,7 @@ type UploadHandler struct {
 	DB      *db.DB
 	sc      *scanner.Scanner
 	Log     *logger.Logger
+	Hub     *devicesync.Hub
 	dataDir string
 	// Bound lock storage while serializing writes/finalization for each upload.
 	uploadLocks [64]sync.Mutex
@@ -84,6 +86,7 @@ func (h *UploadHandler) HandleUploadsList(w http.ResponseWriter, r *http.Request
 		items = append(items, map[string]any{
 			"uploadId":       session.ID,
 			"filename":       session.Filename,
+			"profile":        session.Profile,
 			"size":           session.Size,
 			"lastModified":   session.LastModified,
 			"chunkSize":      session.ChunkSize,
@@ -270,6 +273,9 @@ func (h *UploadHandler) HandleChunkedUploadInit(w http.ResponseWriter, r *http.R
 	if h.Log != nil {
 		h.Log.Info("[upload] chunked init id=%s name=%s resumed=%t size_mb=%.2f chunk_mb=%.2f", session.ID, fileName, resumed, float64(req.Size)/(1024*1024), float64(session.ChunkSize)/(1024*1024))
 	}
+	if strings.HasPrefix(session.Profile, "device:") && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uploadId":       session.ID,
@@ -302,6 +308,10 @@ func (h *UploadHandler) HandleChunkedUploadChunk(w http.ResponseWriter, r *http.
 	}
 	if session == nil || session.Status == db.UploadStatusCancelled || session.Status == db.UploadStatusComplete {
 		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
+		http.Error(w, "upload paused", http.StatusConflict)
 		return
 	}
 
@@ -370,6 +380,9 @@ func (h *UploadHandler) HandleChunkedUploadChunk(w http.ResponseWriter, r *http.
 	if err := h.DB.UpdateUploadSessionStatus(uploadID, db.UploadStatusActive); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && h.Hub != nil {
+		h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -452,9 +465,20 @@ func (h *UploadHandler) HandleChunkedUploadComplete(w http.ResponseWriter, r *ht
 	if h.Log != nil {
 		h.Log.Info("[upload] chunked complete id=%s name=%s path=%s", uploadID, session.Filename, targetPath)
 	}
+	isDeviceUpload := strings.HasPrefix(session.Profile, "device:")
 	go func() {
 		defer os.RemoveAll(h.chunkedUploadDir(uploadID))
 		defer h.DB.DeleteUploadChunks(uploadID)
+		if isDeviceUpload {
+			if _, err := h.sc.IndexWithFingerprint(targetPath, session.FolderID); err != nil && h.Log != nil {
+				h.Log.Error("[upload] index failed path=%s err=%v", targetPath, err)
+			}
+			if h.Hub != nil {
+				h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "catalog"})
+				h.Hub.Publish(user.ID, devicesync.DeviceEvent{Type: "upload"})
+			}
+			return
+		}
 		h.indexPath(targetPath, session.FolderID)
 	}()
 
@@ -529,6 +553,10 @@ func (h *UploadHandler) HandleChunkedUploadPause(w http.ResponseWriter, r *http.
 	}
 	if session == nil || session.Status == db.UploadStatusCancelled || session.Status == db.UploadStatusComplete {
 		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(session.Profile, "device:") && session.Status == db.UploadStatusPaused {
+		http.Error(w, "upload paused", http.StatusConflict)
 		return
 	}
 	if err := h.DB.UpdateUploadSessionStatus(uploadID, db.UploadStatusPaused); err != nil {

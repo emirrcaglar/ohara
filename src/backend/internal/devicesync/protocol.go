@@ -14,6 +14,7 @@ type ControlMessage struct {
 	Type        string                  `json:"type"`
 	ReqID       string                  `json:"reqId,omitempty"`
 	Fingerprint string                  `json:"fingerprint,omitempty"`
+	FolderID    *int64                  `json:"folderId,omitempty"`
 	Page        int                     `json:"page,omitempty"`
 	Status      int                     `json:"status,omitempty"`
 	Error       string                  `json:"error,omitempty"`

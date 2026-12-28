@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	ErrDeviceOffline = errors.New("device is offline")
+	ErrDeviceOffline   = errors.New("device is offline")
 	ErrRequestTimedOut = errors.New("device request timed out")
 )
 
@@ -247,6 +247,29 @@ func (dc *deviceConn) deliver(reqID string, res PageResult) {
 		default:
 		}
 	}
+}
+
+// RequestUpload instructs an online device to upload a local CBZ through the standard chunked upload API.
+func (h *Hub) RequestUpload(deviceID int64, fingerprint string, folderID *int64) error {
+	h.mu.RLock()
+	dc := h.conns[deviceID]
+	h.mu.RUnlock()
+	if dc == nil {
+		return ErrDeviceOffline
+	}
+	payload, err := json.Marshal(ControlMessage{
+		Type:        "upload_req",
+		Fingerprint: fingerprint,
+		FolderID:    folderID,
+	})
+	if err != nil {
+		return err
+	}
+	if err := dc.ws.WriteText(payload); err != nil {
+		dc.close()
+		return ErrDeviceOffline
+	}
+	return nil
 }
 
 // FetchPage requests a specific page image from an online device over its WebSocket tunnel.

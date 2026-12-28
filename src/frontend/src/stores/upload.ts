@@ -10,6 +10,7 @@ import {
   pauseUpload,
   uploadFile,
 } from '../api/upload'
+import { uploadDeviceManga } from '../api/manga'
 import type { PendingUpload } from '../api/upload'
 import { compareByNaturalText } from '../utils/naturalSort'
 import {
@@ -24,6 +25,7 @@ import type { SavedUpload } from '../utils/uploadStorage'
 export interface TransferItemData {
   id: string
   uploadId?: string
+  fingerprint?: string
   name: string
   progress: number
   sizeInfo?: string
@@ -54,6 +56,7 @@ const compareNames = compareByNaturalText<UploadJob>((item) => item.name)
 export const useUploadStore = defineStore('upload', () => {
   const jobs = ref<UploadJob[]>([])
   const remoteTransfers = ref<TransferItemData[]>([])
+  const pendingDeviceKeys = ref(new Set<string>())
   const loadingTransfers = ref(false)
   const transfersError = ref<string | null>(null)
   const storageNotice = ref<string | null>(null)
@@ -159,6 +162,7 @@ export const useUploadStore = defineStore('upload', () => {
     const previousWorker = worker
     jobs.value = []
     remoteTransfers.value = []
+    pendingDeviceKeys.value = new Set()
     rejectedItems.value = []
     transfersError.value = null
     storageNotice.value = null
@@ -361,15 +365,20 @@ export const useUploadStore = defineStore('upload', () => {
     await Promise.all(drafts.map(forget))
   }
 
-  async function fetchPendingTransfers() {
+  async function fetchPendingTransfers(silent = false) {
     await initialization
     if (userId === null) return
     const version = generation
-    loadingTransfers.value = true
+    if (!silent) loadingTransfers.value = true
     try {
       const pending = await listPendingUploads()
       if (version === generation) {
         remoteTransfers.value = pending.map(pendingTransfer)
+        const nextPending = new Set(pendingDeviceKeys.value)
+        for (const item of remoteTransfers.value) {
+          if (item.fingerprint) nextPending.delete(item.fingerprint)
+        }
+        pendingDeviceKeys.value = nextPending
         transfersError.value = null
         for (const job of jobs.value) {
           if (['active', 'complete', 'exists'].includes(job.status)) continue
@@ -396,10 +405,47 @@ export const useUploadStore = defineStore('upload', () => {
       if (version === generation) transfersError.value = errorMessage(error)
     } finally {
       if (version === generation) {
-        loadingTransfers.value = false
+        if (!silent) loadingTransfers.value = false
         startWorker()
       }
     }
+  }
+
+  async function uploadFromDevice(
+    mangaId: number,
+    fingerprint?: string,
+    folderId?: number | null,
+  ) {
+    const key = fingerprint || String(mangaId)
+    const next = new Set(pendingDeviceKeys.value)
+    next.add(key)
+    pendingDeviceKeys.value = next
+    try {
+      await uploadDeviceManga(mangaId, folderId)
+      void fetchPendingTransfers(true)
+    } catch (error) {
+      const cleaned = new Set(pendingDeviceKeys.value)
+      cleaned.delete(key)
+      pendingDeviceKeys.value = cleaned
+      throw error
+    }
+  }
+
+  function deviceUploadFor(
+    mangaId: number,
+    fingerprint?: string,
+  ): { status: TransferItemData['status']; progress: number } | undefined {
+    if (fingerprint) {
+      const active = remoteTransfers.value.find((item) => item.fingerprint === fingerprint)
+      if (active) return { status: active.status, progress: active.progress }
+      if (pendingDeviceKeys.value.has(fingerprint)) return { status: 'queued', progress: 0 }
+    }
+    if (pendingDeviceKeys.value.has(String(mangaId))) return { status: 'queued', progress: 0 }
+    return undefined
+  }
+
+  function clearPendingDeviceUploads() {
+    if (pendingDeviceKeys.value.size > 0) pendingDeviceKeys.value = new Set()
   }
 
   async function processAll() {
@@ -593,7 +639,15 @@ export const useUploadStore = defineStore('upload', () => {
 
   async function pauseTransfer(id: string) {
     const job = jobs.value.find((job) => job.id === id)
-    if (!job || ['complete', 'exists'].includes(job.status)) return
+    if (!job) {
+      const remote = remoteTransfers.value.find((item) => item.id === id)
+      if (remote?.uploadId) {
+        await pauseUpload(remote.uploadId).catch(() => {})
+        await fetchPendingTransfers(true)
+      }
+      return
+    }
+    if (['complete', 'exists'].includes(job.status)) return
     const wasActive = job.status === 'active'
     job.status = 'paused'
     job.message = undefined
@@ -714,18 +768,34 @@ export const useUploadStore = defineStore('upload', () => {
   }
 
   function pendingTransfer(upload: PendingUpload): TransferItemData {
+    const isDevice = Boolean(upload.profile?.startsWith('device:'))
+    const fingerprint = isDevice ? upload.profile?.slice('device:'.length) : undefined
+    const progress = upload.totalChunks
+      ? Math.round((upload.uploadedCount / upload.totalChunks) * 100)
+      : 0
     return {
       id: upload.uploadId,
       uploadId: upload.uploadId,
+      fingerprint,
       name: upload.filename,
       folderId: upload.folderId,
-      progress: upload.totalChunks
-        ? Math.round((upload.uploadedCount / upload.totalChunks) * 100)
-        : 0,
+      progress,
       sizeInfo: formatFileSize(upload.size),
-      status: 'paused',
-      needsFile: true,
-      eta: 'Select the original file to continue',
+      status: isDevice
+        ? upload.status === 'failed'
+          ? 'failed'
+          : upload.status === 'paused'
+            ? 'paused'
+            : 'active'
+        : 'paused',
+      needsFile: !isDevice,
+      eta: isDevice
+        ? upload.status === 'assembling'
+          ? 'Finalizing'
+          : upload.status === 'paused'
+            ? 'Paused'
+            : 'Uploading from device'
+        : 'Select the original file to continue',
       speed: '--',
     }
   }
@@ -756,6 +826,9 @@ export const useUploadStore = defineStore('upload', () => {
     enqueue,
     clearQueue,
     fetchPendingTransfers,
+    uploadFromDevice,
+    deviceUploadFor,
+    clearPendingDeviceUploads,
     processAll,
     pauseTransfer,
     cancelTransfer,

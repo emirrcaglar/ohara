@@ -32,6 +32,16 @@ export async function deleteManga(id: number): Promise<void> {
   })
 }
 
+export async function uploadDeviceManga(
+  id: number,
+  folderId?: number | null,
+): Promise<{ ok: boolean; fingerprint: string; filename: string }> {
+  return fetchJson(`${API_BASE}/manga/${id}/upload`, {
+    method: 'POST',
+    body: JSON.stringify({ folderId: folderId && folderId > 0 ? folderId : null }),
+  })
+}
+
 export function getMangaPageUrl(id: number, page: number): string {
   // Distinguish originals from JPEG responses cached under the previous URL.
   return `${API_BASE}/manga/${id}/page/${page}?representation=original`

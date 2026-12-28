@@ -2,32 +2,43 @@ package devicesync
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"ohara/src/internal/db"
-	"ohara/src/internal/lanlibrary"
 	"ohara/src/internal/logger"
+	"ohara/src/internal/media/manga"
 )
+
+// ChapterLibrary is the minimal local archive interface required by Client.
+type ChapterLibrary interface {
+	Catalog() []db.DeviceCatalogEntry
+	OpenByFingerprint(fingerprint string) (*manga.Archive, error)
+	OpenFileByFingerprint(fingerprint string) (*os.File, fs.FileInfo, string, error)
+}
 
 // Client maintains a persistent WebSocket tunnel from a local device to the hosted Ohara VPS.
 type Client struct {
 	Server   string
 	Token    string
-	Library  *lanlibrary.Library
+	Library  ChapterLibrary
 	Log      *logger.Logger
 	OnStatus func(connected bool, chapters int, errMsg string)
 
 	catalogCh chan struct{}
 }
 
-func NewClient(server, token string, library *lanlibrary.Library, log *logger.Logger) *Client {
+func NewClient(server, token string, library ChapterLibrary, log *logger.Logger) *Client {
 	return &Client{
 		Server:    strings.TrimRight(server, "/"),
 		Token:     token,
@@ -239,6 +250,25 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 		workers.Wait()
 	}()
 
+	uploadCh := make(chan ControlMessage, 128)
+	var uploadWorker sync.WaitGroup
+	uploadWorker.Add(1)
+	go func() {
+		defer uploadWorker.Done()
+		for {
+			select {
+			case <-sessionCtx.Done():
+				return
+			case req := <-uploadCh:
+				c.handleUploadRequest(sessionCtx, req)
+			}
+		}
+	}()
+	defer func() {
+		cancelSession()
+		uploadWorker.Wait()
+	}()
+
 	// Never block the read loop so Ping/Pong and page_cancel frames are always processed immediately.
 	for {
 		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -259,6 +289,13 @@ func (c *Client) connectAndServe(ctx context.Context) (bool, error) {
 		case "page_cancel":
 			if msg.ReqID != "" {
 				queue.cancel(msg.ReqID)
+			}
+		case "upload_req":
+			if msg.Fingerprint != "" {
+				select {
+				case uploadCh <- msg:
+				default:
+				}
 			}
 		}
 	}
@@ -342,4 +379,118 @@ func (c *Client) handlePageRequest(ws *WSConn, queue *pageQueue, req ControlMess
 		return
 	}
 	_ = ws.WriteBinary(frame)
+}
+
+func (c *Client) handleUploadRequest(ctx context.Context, req ControlMessage) {
+	file, info, filename, err := c.Library.OpenFileByFingerprint(req.Fingerprint)
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("[device-sync] upload skipped fingerprint=%s: %v", req.Fingerprint[:min(8, len(req.Fingerprint))], err)
+		}
+		return
+	}
+	defer file.Close()
+
+	baseURL := c.Server
+	if strings.HasPrefix(baseURL, "wss://") {
+		baseURL = "https://" + strings.TrimPrefix(baseURL, "wss://")
+	} else if strings.HasPrefix(baseURL, "ws://") {
+		baseURL = "http://" + strings.TrimPrefix(baseURL, "ws://")
+	}
+	httpClient := &http.Client{
+		Timeout: 2 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	initBody, err := json.Marshal(map[string]any{
+		"filename":     filename,
+		"size":         info.Size(),
+		"lastModified": info.ModTime().UnixMilli(),
+		"profile":      "device:" + req.Fingerprint,
+		"folderId":     req.FolderID,
+	})
+	if err != nil {
+		return
+	}
+	initReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/uploads/init", bytes.NewReader(initBody))
+	if err != nil {
+		return
+	}
+	initReq.Header.Set("Authorization", "Bearer "+c.Token)
+	initReq.Header.Set("Content-Type", "application/json")
+	initRes, err := httpClient.Do(initReq)
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("[device-sync] upload init failed file=%q: %v", filename, err)
+		}
+		return
+	}
+	var initData struct {
+		UploadID       string `json:"uploadId"`
+		ChunkSize      int64  `json:"chunkSize"`
+		TotalChunks    int64  `json:"totalChunks"`
+		UploadedChunks []int  `json:"uploadedChunks"`
+		Status         string `json:"status"`
+	}
+	decodeErr := json.NewDecoder(initRes.Body).Decode(&initData)
+	initRes.Body.Close()
+	if initRes.StatusCode != http.StatusOK || decodeErr != nil || initData.UploadID == "" || initData.Status == "complete" {
+		return
+	}
+
+	uploaded := make(map[int]struct{}, len(initData.UploadedChunks))
+	for _, idx := range initData.UploadedChunks {
+		uploaded[idx] = struct{}{}
+	}
+	size := info.Size()
+	for i := int64(0); i < initData.TotalChunks; i++ {
+		if _, done := uploaded[int(i)]; done {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		offset := i * initData.ChunkSize
+		chunkLen := min(initData.ChunkSize, size-offset)
+		chunkReq, err := http.NewRequestWithContext(
+			ctx,
+			http.MethodPut,
+			baseURL+"/api/uploads/"+initData.UploadID+"/chunk",
+			io.NewSectionReader(file, offset, chunkLen),
+		)
+		if err != nil {
+			return
+		}
+		chunkReq.ContentLength = chunkLen
+		chunkReq.Header.Set("Authorization", "Bearer "+c.Token)
+		chunkReq.Header.Set("Content-Type", "application/octet-stream")
+		chunkReq.Header.Set("X-Chunk-Index", strconv.FormatInt(i, 10))
+		chunkRes, err := httpClient.Do(chunkReq)
+		if err != nil {
+			if c.Log != nil {
+				c.Log.Warn("[device-sync] upload chunk failed file=%q chunk=%d: %v", filename, i, err)
+			}
+			return
+		}
+		chunkRes.Body.Close()
+		if chunkRes.StatusCode != http.StatusOK {
+			return
+		}
+	}
+
+	completeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/uploads/"+initData.UploadID+"/complete", nil)
+	if err != nil {
+		return
+	}
+	completeReq.Header.Set("Authorization", "Bearer "+c.Token)
+	completeRes, err := httpClient.Do(completeReq)
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("[device-sync] upload complete failed file=%q: %v", filename, err)
+		}
+		return
+	}
+	completeRes.Body.Close()
 }

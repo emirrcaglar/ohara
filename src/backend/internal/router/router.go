@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"ohara/src/internal/covers"
@@ -19,6 +20,28 @@ import (
 
 func WithAuth(database *db.DB, log *logger.Logger, next http.HandlerFunc) http.HandlerFunc {
 	return withSessionCookie(database, log, "session", next)
+}
+
+func withSessionOrDevice(database *db.DB, log *logger.Logger, next http.HandlerFunc) http.HandlerFunc {
+	sessionAuth := WithAuth(database, log, next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && len(token) == 64 {
+			device, err := database.AuthenticateDeviceToken(token)
+			if err != nil || device == nil {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			user, err := database.GetUserByID(device.UserID)
+			if err != nil || user == nil || !user.IsApproved {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			ctx := context.WithValue(r.Context(), handler.UserKey, user)
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		sessionAuth.ServeHTTP(w, r)
+	}
 }
 
 func withSessionCookie(database *db.DB, log *logger.Logger, cookieName string, next http.HandlerFunc) http.HandlerFunc {
@@ -79,6 +102,7 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 
 	mediaScanner := scanner.NewScanner(database, log)
 	uploadHandler := handler.NewUploadHandler(database, mediaScanner, log, dataDir)
+	uploadHandler.Hub = hub
 	lanHandler := &handler.LANHandler{DB: database, Log: log}
 
 	setupReadingRoutes(mux, database, log, authHandler, mangaHandler, folderHandler, preferencesHandler)
@@ -109,14 +133,15 @@ func SetupRoutes(database *db.DB, dataDir string, log *logger.Logger) http.Handl
 	mux.HandleFunc("DELETE /api/folder/{id}", WithAuth(database, log, folderHandler.HandleFolderDelete))
 
 	mux.HandleFunc("PUT /api/manga/{id}/folder", WithAuth(database, log, mangaHandler.HandleMangaFolderUpdate))
+	mux.HandleFunc("POST /api/manga/{id}/upload", WithAuth(database, log, mangaHandler.HandleMangaUpload))
 	mux.HandleFunc("DELETE /api/manga/{id}", WithAuth(database, log, mangaHandler.HandleMangaDelete))
 
 	mux.HandleFunc("GET /api/uploads", WithAuth(database, log, uploadHandler.HandleUploadsList))
 	mux.HandleFunc("POST /api/uploads/check", WithAuth(database, log, uploadHandler.HandleUploadNameCheck))
-	mux.HandleFunc("POST /api/uploads/init", WithAuth(database, log, uploadHandler.HandleChunkedUploadInit))
-	mux.HandleFunc("PUT /api/uploads/{id}/chunk", WithAuth(database, log, uploadHandler.HandleChunkedUploadChunk))
-	mux.HandleFunc("POST /api/uploads/{id}/complete", WithAuth(database, log, uploadHandler.HandleChunkedUploadComplete))
-	mux.HandleFunc("GET /api/uploads/{id}/status", WithAuth(database, log, uploadHandler.HandleChunkedUploadStatus))
+	mux.HandleFunc("POST /api/uploads/init", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadInit))
+	mux.HandleFunc("PUT /api/uploads/{id}/chunk", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadChunk))
+	mux.HandleFunc("POST /api/uploads/{id}/complete", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadComplete))
+	mux.HandleFunc("GET /api/uploads/{id}/status", withSessionOrDevice(database, log, uploadHandler.HandleChunkedUploadStatus))
 	mux.HandleFunc("POST /api/uploads/{id}/pause", WithAuth(database, log, uploadHandler.HandleChunkedUploadPause))
 	mux.HandleFunc("DELETE /api/uploads/{id}", WithAuth(database, log, uploadHandler.HandleChunkedUploadCancel))
 

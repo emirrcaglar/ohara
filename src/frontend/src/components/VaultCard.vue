@@ -4,6 +4,7 @@ import { BookOpen, Info, WifiOff } from 'lucide-vue-next'
 import type { MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 import ActionMenu, { type ActionMenuAnchor, type ActionMenuItem } from './ui/ActionMenu.vue'
+import DeviceUploadButton from './ui/DeviceUploadButton.vue'
 
 const props = defineProps<{
   manga: MangaRow
@@ -11,6 +12,7 @@ const props = defineProps<{
   stats?: string
   category?: string
   readOnly?: boolean
+  canUploadToServer?: boolean
   index?: number
 }>()
 
@@ -18,6 +20,8 @@ const emit = defineEmits<{
   click: [item: MangaRow]
   move: [item: MangaRow]
   delete: [item: MangaRow, anchor: ActionMenuAnchor]
+  openTransfers: []
+  uploadError: [message: string]
 }>()
 
 const menuOpen = ref(false)
@@ -162,22 +166,35 @@ function handleMenuSelect(action: string, anchor: ActionMenuAnchor) {
         {{ mangaSubtitle(manga) }}
       </p>
 
-      <div class="mt-auto flex items-center justify-between gap-2 pt-1.5">
-        <span class="font-mono text-[10px] font-semibold text-fg-subtle tabular-nums">
+      <div class="mt-auto flex items-center justify-between gap-1.5 pt-1.5">
+        <span class="min-w-0 truncate font-mono text-[10px] font-semibold text-fg-subtle tabular-nums">
           {{ manga.currentPage > 0 ? `P.${manga.currentPage + 1}/` : '' }}{{ manga.pageCount }}P
         </span>
 
-        <button
-          v-if="hasReleaseDetails"
-          type="button"
-          class="btn-icon h-6 w-6"
-          :aria-expanded="showDetails"
-          aria-label="Release details"
-          title="Release details"
-          @click.stop="showDetails = !showDetails"
-        >
-          <Info class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-        </button>
+        <div class="flex shrink-0 items-center gap-1">
+          <DeviceUploadButton
+            v-if="canUploadToServer"
+            :manga-id="manga.id"
+            :fingerprint="manga.fingerprint"
+            :folder-id="manga.folderId"
+            :offline="isOffline"
+            :title="mangaTitle(manga)"
+            @open-transfers="emit('openTransfers')"
+            @error="emit('uploadError', $event)"
+          />
+
+          <button
+            v-if="hasReleaseDetails"
+            type="button"
+            class="btn-icon h-6 w-6"
+            :aria-expanded="showDetails"
+            aria-label="Release details"
+            title="Release details"
+            @click.stop="showDetails = !showDetails"
+          >
+            <Info class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <dl

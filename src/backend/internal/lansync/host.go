@@ -108,3 +108,13 @@ func ReconcileUpload(database *db.DB, id int64, path string, pageCount int) erro
 	}
 	return database.ReconcileLANHistory(id, hash)
 }
+
+// RecordAndReconcile always caches the hosted chapter's fingerprint so device catalogs
+// deduplicate immediately, and migrates any matching LAN/device reading history.
+func RecordAndReconcile(database *db.DB, id int64, path string) error {
+	hash, err := fileFingerprint(context.Background(), database, id, path)
+	if err != nil {
+		return err
+	}
+	return database.ReconcileLANHistory(id, hash)
+}

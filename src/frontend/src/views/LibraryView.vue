@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronRight, FolderOpen, Laptop, Search, Upload, WifiOff, X } from 'lucide-vue-next'
 import { RouterLink } from 'vue-router'
 import { uploadAccept } from '../utils/uploadFiles'
@@ -11,6 +11,7 @@ import LibraryTransfersPanel from '../components/library/LibraryTransfersPanel.v
 
 import { getMangaCoverUrl } from '../api/manga'
 import { useLibraryView } from '../composables/useLibraryView'
+import type { Folder, MangaRow } from '../types/api'
 
 const {
   localLibrary,
@@ -86,12 +87,57 @@ const {
   processAll,
 } = useLibraryView()
 
+const deviceUploadError = ref<string | null>(null)
+
 const activeTransferCount = computed(
   () =>
     uploadStore.visibleTransfers.filter(
       (transfer) => transfer.status === 'active' || transfer.status === 'queued',
     ).length,
 )
+
+const folderDeviceItems = computed(() => {
+  const parentById = new Map(folderStore.allFolders.map((f) => [f.id, f.parentId]))
+  const map = new Map<number, MangaRow[]>()
+  if (localLibrary.value) return map
+  for (const item of mangaStore.items) {
+    if (item.id >= 0 || item.online === false) continue
+    let fid = item.folderId
+    while (fid !== null) {
+      const list = map.get(fid) ?? []
+      list.push(item)
+      map.set(fid, list)
+      fid = parentById.get(fid) ?? null
+    }
+  }
+  return map
+})
+
+const uploadableCurrentChapters = computed(() =>
+  localLibrary.value ? [] : filteredManga.value.filter((item) => item.id < 0 && item.online !== false),
+)
+
+async function uploadDeviceBatch(items: MangaRow[], folderId: number | null) {
+  if (!items.length) return
+  deviceUploadError.value = null
+  try {
+    for (const item of items) {
+      await uploadStore.uploadFromDevice(item.id, item.fingerprint, folderId)
+    }
+    openTransfersPanel()
+  } catch (err) {
+    deviceUploadError.value = err instanceof Error ? err.message : 'Unable to start upload from device.'
+  }
+}
+
+function handleUploadFolder(folder: Folder) {
+  void uploadDeviceBatch(folderDeviceItems.value.get(folder.id) ?? [], folder.id > 0 ? folder.id : null)
+}
+
+function handleUploadCurrentFolder() {
+  const destId = currentFolder.value && currentFolder.value.id > 0 ? currentFolder.value.id : null
+  void uploadDeviceBatch(uploadableCurrentChapters.value, destId)
+}
 </script>
 
 <template>
@@ -135,8 +181,10 @@ const activeTransferCount = computed(
           :folder-count="filteredFolders.length"
           :media-count="totalMedia"
           :active-transfer-count="activeTransferCount"
+          :uploadable-device-count="uploadableCurrentChapters.length"
           @create-folder="openFolderDialog"
           @upload="openFilePicker"
+          @upload-device-chapters="handleUploadCurrentFolder"
           @open-transfers="openTransfersPanel"
         />
 
@@ -272,7 +320,7 @@ const activeTransferCount = computed(
         <!-- Action error -->
         <p
           v-if="
-            actionError &&
+            (actionError || deviceUploadError) &&
             !showFolderDialog &&
             !showRenameFolderDialog &&
             !showDeleteFolderDialog &&
@@ -281,7 +329,7 @@ const activeTransferCount = computed(
           role="alert"
           class="mb-5 rounded-[2px] border border-danger bg-danger-soft px-3.5 py-2.5 font-mono text-xs text-danger"
         >
-          {{ actionError }}
+          {{ actionError || deviceUploadError }}
         </p>
 
         <!-- Loading / Error / Content -->
@@ -329,10 +377,12 @@ const activeTransferCount = computed(
                   )
                 "
                 :source-label="folder.id < 0 ? folderStatusMap.get(folder.id)?.deviceName : undefined"
+                :uploadable-count="folderDeviceItems.get(folder.id)?.length ?? 0"
                 @open="openFolder"
                 @rename="renameFolder"
                 @move="moveFolder"
                 @delete="deleteFolder"
+                @upload-folder="handleUploadFolder"
               />
             </div>
           </section>
@@ -353,9 +403,12 @@ const activeTransferCount = computed(
                 :index="idx"
                 :coverUrl="getMangaCoverUrl(manga.id)"
                 :read-only="localLibrary || manga.id < 0"
+                :can-upload-to-server="!localLibrary && manga.id < 0"
                 @click="openManga"
                 @move="moveMedia"
                 @delete="deleteManga"
+                @open-transfers="openTransfersPanel"
+                @upload-error="deviceUploadError = $event"
               />
             </div>
           </section>

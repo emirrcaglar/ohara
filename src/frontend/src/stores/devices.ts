@@ -8,6 +8,7 @@ import {
   type DeviceInfo,
 } from '../api/devices'
 import { refreshLocalBridgeIfActive } from '../api/localBridge'
+import { useUploadStore } from './upload'
 
 export const useDeviceStore = defineStore('devices', () => {
   const devices = ref<DeviceInfo[]>([])
@@ -44,9 +45,18 @@ export const useDeviceStore = defineStore('devices', () => {
     es.onmessage = (event) => {
       try {
         const parsed = JSON.parse(event.data) as { type?: string }
+        if (parsed.type === 'upload') {
+          void useUploadStore().fetchPendingTransfers(true)
+          return
+        }
         void fetchDevices(true).catch(() => {})
         if (parsed.type === 'catalog' || parsed.type === 'connected') {
           void refreshLocalBridgeIfActive()
+        }
+        if (parsed.type === 'catalog') {
+          const uploads = useUploadStore()
+          uploads.clearPendingDeviceUploads()
+          void uploads.fetchPendingTransfers(true)
         }
         catalogVersion.value++
       } catch {

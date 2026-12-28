@@ -81,6 +81,10 @@ func TestMultiDeviceServerSyncEndToEnd(t *testing.T) {
 	}
 	sessionCookie := &http.Cookie{Name: "session", Value: sessionToken}
 
+	previousMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = previousMux })
+
 	vps := httptest.NewServer(router.SetupRoutes(vpsDB, vpsDir, logger.New(50)))
 	t.Cleanup(vps.Close)
 
@@ -332,5 +336,234 @@ func TestMultiDeviceServerSyncEndToEnd(t *testing.T) {
 	res.Body.Close()
 	if len(finalList.Items) != 0 {
 		t.Fatalf("expected 0 manga after deleting devices, got %d", len(finalList.Items))
+	}
+}
+
+func TestDeviceChapterUploadToServerEndToEnd(t *testing.T) {
+	vpsDir := t.TempDir()
+	vpsDB, err := db.Init(vpsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { vpsDB.Close() })
+
+	admin, err := vpsDB.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, err := vpsDB.CreateSession(admin.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionCookie := &http.Cookie{Name: "session", Value: sessionToken}
+
+	previousMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = previousMux })
+
+	vps := httptest.NewServer(router.SetupRoutes(vpsDB, vpsDir, logger.New(50)))
+	t.Cleanup(vps.Close)
+
+	authedRequest := func(method, path string, body any) *http.Response {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequest(method, vps.URL+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(sessionCookie)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := vps.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	// Register device.
+	res := authedRequest(http.MethodPost, "/api/devices", map[string]string{"name": "Workstation"})
+	var devOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&devOut); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	// Create two chapters on the local device.
+	page0 := makeTestPNG(t, color.RGBA{R: 200, G: 80, B: 20, A: 255})
+	page1 := makeTestPNG(t, color.RGBA{R: 30, G: 120, B: 210, A: 255})
+	page2 := makeTestPNG(t, color.RGBA{R: 60, G: 200, B: 90, A: 255})
+
+	folder := t.TempDir()
+	state := t.TempDir()
+	writeTestCBZ(t, filepath.Join(folder, "Vinland Saga c001.cbz"), page0, page1)
+	writeTestCBZ(t, filepath.Join(folder, "Vinland Saga c002.cbz"), page1, page2)
+
+	localDB, err := db.InitLAN(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { localDB.Close() })
+
+	lib, err := lanlibrary.New(localDB, logger.New(50), []string{folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lib.Close)
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	client := devicesync.NewClient(vps.URL, devOut.Token, lib, logger.New(50))
+	go func() {
+		defer close(done)
+		client.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	type mangaItem struct {
+		ID          int64  `json:"id"`
+		Title       string `json:"title"`
+		FileName    string `json:"fileName"`
+		CurrentPage int    `json:"currentPage"`
+		Online      *bool  `json:"online"`
+		Sources     []struct {
+			Type string `json:"type"`
+		} `json:"sources"`
+	}
+	type mangaListResp struct {
+		Items []mangaItem `json:"items"`
+	}
+
+	var ch1ID, ch2ID int64
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		res := authedRequest(http.MethodGet, "/api/manga", nil)
+		var list mangaListResp
+		_ = json.NewDecoder(res.Body).Decode(&list)
+		res.Body.Close()
+		if len(list.Items) == 2 {
+			for _, item := range list.Items {
+				if item.Online != nil && *item.Online {
+					if item.FileName == "Vinland Saga c001.cbz" {
+						ch1ID = item.ID
+					} else if item.FileName == "Vinland Saga c002.cbz" {
+						ch2ID = item.ID
+					}
+				}
+			}
+			if ch1ID < 0 && ch2ID < 0 {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ch1ID >= 0 || ch2ID >= 0 {
+		t.Fatalf("expected two negative device chapter IDs, got ch1=%d ch2=%d", ch1ID, ch2ID)
+	}
+
+	// Save reading progress on chapter 1 before uploading to verify reconciliation.
+	res = authedRequest(http.MethodPost, fmt.Sprintf("/api/manga/%d/progress/1", ch1ID), nil)
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("save progress before upload: HTTP %d", res.StatusCode)
+	}
+
+	// 1. Trigger single chapter upload via the standard chunked upload pipeline.
+	res = authedRequest(http.MethodPost, fmt.Sprintf("/api/manga/%d/upload", ch1ID), map[string]any{})
+	if res.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		t.Fatalf("expected 202 Accepted for upload, got %d: %s", res.StatusCode, string(body))
+	}
+	res.Body.Close()
+
+	// Wait for chapter 1 to be indexed on the server and deduplicated (sources == 2).
+	var hostedID int64
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		res := authedRequest(http.MethodGet, "/api/manga", nil)
+		var list mangaListResp
+		_ = json.NewDecoder(res.Body).Decode(&list)
+		res.Body.Close()
+		for _, item := range list.Items {
+			if item.ID > 0 && item.FileName == "Vinland Saga c001.cbz" && len(item.Sources) == 2 {
+				hostedID = item.ID
+				break
+			}
+		}
+		if hostedID > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if hostedID <= 0 {
+		t.Fatal("timed out waiting for device chapter upload to complete")
+	}
+
+	// Verify chapter 1 deduplicated into server copy with preserved progress and zero duplicates.
+	res = authedRequest(http.MethodGet, "/api/manga", nil)
+	var afterUpload mangaListResp
+	if err := json.NewDecoder(res.Body).Decode(&afterUpload); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(afterUpload.Items) != 2 {
+		t.Fatalf("expected 2 deduplicated chapters, got %d", len(afterUpload.Items))
+	}
+	var hostedItem *mangaItem
+	for i := range afterUpload.Items {
+		if afterUpload.Items[i].ID == hostedID {
+			hostedItem = &afterUpload.Items[i]
+		}
+	}
+	if hostedItem == nil {
+		t.Fatalf("hosted chapter %d not found in library", hostedID)
+	}
+	if hostedItem.CurrentPage != 1 {
+		t.Fatalf("expected reading progress 1 to migrate after upload, got %d", hostedItem.CurrentPage)
+	}
+	if len(hostedItem.Sources) != 2 {
+		t.Fatalf("expected 2 merged sources (server + device), got %+v", hostedItem.Sources)
+	}
+
+	// Uploading the same chapter again returns 409 Conflict.
+	res = authedRequest(http.MethodPost, fmt.Sprintf("/api/manga/%d/upload", ch1ID), map[string]any{})
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for already hosted chapter, got %d", res.StatusCode)
+	}
+
+	// Disconnect device -> chapter 1 still serves pages from VPS, chapter 2 returns 503 on upload.
+	cancel()
+	<-done
+	time.Sleep(150 * time.Millisecond)
+
+	res = authedRequest(http.MethodGet, fmt.Sprintf("/api/manga/%d/page/0", hostedID), nil)
+	gotPage, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !bytes.Equal(gotPage, page0) {
+		t.Fatalf("hosted chapter page 0 failed after device disconnect: HTTP %d len=%d", res.StatusCode, len(gotPage))
+	}
+
+	res = authedRequest(http.MethodPost, fmt.Sprintf("/api/manga/%d/upload", ch2ID), map[string]any{})
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 Service Unavailable for offline device upload, got %d", res.StatusCode)
 	}
 }

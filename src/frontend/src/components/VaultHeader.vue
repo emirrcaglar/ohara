@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpDown, FolderPlus, Upload } from 'lucide-vue-next'
+import { ArrowUpDown, CloudUpload, FolderPlus, Upload } from 'lucide-vue-next'
 
 defineProps<{
   title: string
@@ -8,11 +8,13 @@ defineProps<{
   readOnly?: boolean
   localLibrary?: boolean
   activeTransferCount?: number
+  uploadableDeviceCount?: number
 }>()
 
 defineEmits<{
   createFolder: []
   upload: []
+  uploadDeviceChapters: []
   openTransfers: []
 }>()
 </script>
@@ -38,6 +40,22 @@ defineEmits<{
       <button v-if="!readOnly" type="button" class="btn-primary" @click="$emit('upload')">
         <Upload class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
         <span>Upload</span>
+      </button>
+
+      <button
+        v-if="(uploadableDeviceCount ?? 0) > 0"
+        type="button"
+        :class="readOnly ? 'btn-primary' : 'btn-secondary'"
+        @click="$emit('uploadDeviceChapters')"
+      >
+        <CloudUpload class="h-3.5 w-3.5" :stroke-width="2.2" aria-hidden="true" />
+        <span>Upload to server</span>
+        <span
+          class="inline-flex h-4 min-w-4 items-center justify-center rounded-[2px] px-1 font-mono text-[10px] font-bold tabular-nums"
+          :class="readOnly ? 'bg-accent-fg/15 text-accent-fg' : 'bg-elevated text-fg'"
+        >
+          {{ uploadableDeviceCount }}
+        </span>
       </button>
 
       <button

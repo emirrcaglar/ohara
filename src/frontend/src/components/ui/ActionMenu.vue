@@ -6,7 +6,7 @@ const activeMenuId = ref<symbol | null>(null)
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
-import { FolderInput, MoreHorizontal, Pencil, Trash2, Circle } from 'lucide-vue-next'
+import { CloudUpload, FolderInput, MoreHorizontal, Pencil, Trash2, Circle } from 'lucide-vue-next'
 
 export interface ActionMenuItem {
   id: string
@@ -52,6 +52,9 @@ function resolveIcon(name: string) {
     case 'delete':
     case 'trash':
       return Trash2
+    case 'cloud_upload':
+    case 'upload':
+      return CloudUpload
     default:
       return Circle
   }

@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, BookOpen, RefreshCw, WifiOff, X } from 'lucide-vue-next'
 import { RouterLink } from 'vue-router'
 import { fetchMangaLibrary, getMangaCoverUrl, hideMangaFromHome } from '../api/manga'
 import { fetchLANHistory, hideLANHistory, type LANReadingHistory } from '../api/lan'
 import { useAuthStore } from '../stores/auth'
+import { useDeviceStore } from '../stores/devices'
+import DeviceUploadButton from '../components/ui/DeviceUploadButton.vue'
 import type { MangaRow } from '../types/api'
 import { mangaTitle, mangaSubtitle } from '../utils/mangaMetadata'
 
 type HistoryChapter = MangaRow & { lanFingerprint?: string }
 
 const auth = useAuthStore()
+const deviceStore = useDeviceStore()
 const library = ref<HistoryChapter[]>([])
 const chapters = computed(() =>
   library.value
@@ -114,6 +117,17 @@ function isOffline(chapter: HistoryChapter) {
 function isReadable(chapter: HistoryChapter) {
   return !chapter.lanFingerprint && !isOffline(chapter)
 }
+
+function isUploadableDeviceChapter(chapter: HistoryChapter) {
+  return !auth.user?.lan && chapter.id < 0 && !chapter.lanFingerprint && !isOffline(chapter)
+}
+
+watch(
+  () => deviceStore.catalogVersion,
+  (version) => {
+    if (version > 0 && !auth.user?.lan) void loadHistory()
+  },
+)
 
 function readerLink(chapter: MangaRow) {
   return {
@@ -315,6 +329,16 @@ onMounted(loadHistory)
                 >
                   Check devices
                 </RouterLink>
+                <DeviceUploadButton
+                  v-if="isUploadableDeviceChapter(latest)"
+                  class="relative z-10"
+                  variant="secondary"
+                  :manga-id="latest.id"
+                  :fingerprint="latest.fingerprint"
+                  :folder-id="latest.folderId"
+                  :title="mangaTitle(latest)"
+                  @error="removalError = $event"
+                />
               </div>
             </div>
           </div>
@@ -358,17 +382,28 @@ onMounted(loadHistory)
                   {{ String(idx + 2).padStart(2, '0') }}
                 </span>
 
-                <!-- Remove button -->
-                <button
-                  type="button"
-                  class="focus-ring absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-[2px] border border-line-strong bg-surface/95 text-fg-muted transition-opacity hover:border-danger hover:text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                  title="Remove from Home"
-                  :aria-label="`Remove from Home (${chapter.fileName || chapter.title})`"
-                  :disabled="removing.has(chapter.id)"
-                  @click="removeFromHome(chapter)"
-                >
-                  <X class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-                </button>
+                <!-- Action buttons -->
+                <div class="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
+                  <DeviceUploadButton
+                    v-if="isUploadableDeviceChapter(chapter)"
+                    variant="icon"
+                    :manga-id="chapter.id"
+                    :fingerprint="chapter.fingerprint"
+                    :folder-id="chapter.folderId"
+                    :title="mangaTitle(chapter)"
+                    @error="removalError = $event"
+                  />
+                  <button
+                    type="button"
+                    class="focus-ring flex h-7 w-7 items-center justify-center rounded-[2px] border border-line-strong bg-surface/95 text-fg-muted transition-opacity hover:border-danger hover:text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                    title="Remove from Home"
+                    :aria-label="`Remove from Home (${chapter.fileName || chapter.title})`"
+                    :disabled="removing.has(chapter.id)"
+                    @click="removeFromHome(chapter)"
+                  >
+                    <X class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+                  </button>
+                </div>
 
                 <!-- Bottom badges -->
                 <span

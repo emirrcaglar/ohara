@@ -49,7 +49,19 @@ func (s *Scanner) IndexWithFolder(targetPath string, folderID *int64) error {
 	if fileType != ".cbz" {
 		return fmt.Errorf("unsupported file type: %s", fileType)
 	}
-	return s.indexManga(targetPath, folderID)
+	_, err := s.indexManga(targetPath, folderID, false)
+	return err
+}
+
+// IndexWithFingerprint indexes a CBZ archive and always caches its content fingerprint
+// so any matching locally streamed device chapters deduplicate immediately.
+func (s *Scanner) IndexWithFingerprint(targetPath string, folderID *int64) (int64, error) {
+	fileType := strings.ToLower(filepath.Ext(targetPath))
+
+	if fileType != ".cbz" {
+		return 0, fmt.Errorf("unsupported file type: %s", fileType)
+	}
+	return s.indexManga(targetPath, folderID, true)
 }
 
 func (s *Scanner) Run() (int, error) {
@@ -75,7 +87,7 @@ func (s *Scanner) Run() (int, error) {
 		if _, exists := indexed[absPath]; exists {
 			continue
 		}
-		if err := s.indexManga(absPath, nil); err == nil {
+		if _, err := s.indexManga(absPath, nil, false); err == nil {
 			added++
 		} else if s.log != nil {
 			s.log.Error("[scanner] manga index failed path=%s err=%v", absPath, err)
@@ -84,20 +96,24 @@ func (s *Scanner) Run() (int, error) {
 	return added, nil
 }
 
-func (s *Scanner) indexManga(absPath string, folderID *int64) error {
+func (s *Scanner) indexManga(absPath string, folderID *int64, forceFingerprint bool) (int64, error) {
 	archive, err := manga.Open(absPath)
 	if err != nil {
-		return fmt.Errorf("indexer: skipping %s: %v", absPath, err)
+		return 0, fmt.Errorf("indexer: skipping %s: %v", absPath, err)
 	}
 	defer archive.Close()
 
 	seriesTitle, metadata := manga.ParseFilename(absPath)
 	id, err := s.db.InsertMangaWithMetadata(absPath, archive.Title, archive.PageCount, folderID, seriesTitle, &metadata, manga.ParserVersion)
 	if err != nil {
-		return fmt.Errorf("indexer: failed to insert %s: %v", absPath, err)
+		return 0, fmt.Errorf("indexer: failed to insert %s: %v", absPath, err)
 	}
-	if err := lansync.ReconcileUpload(s.db, id, absPath, archive.PageCount); err != nil && s.log != nil {
+	if forceFingerprint {
+		if err := lansync.RecordAndReconcile(s.db, id, absPath); err != nil && s.log != nil {
+			s.log.Warn("[scanner] fingerprint reconciliation failed manga=%d err=%v", id, err)
+		}
+	} else if err := lansync.ReconcileUpload(s.db, id, absPath, archive.PageCount); err != nil && s.log != nil {
 		s.log.Warn("[scanner] LAN history reconciliation failed manga=%d err=%v", id, err)
 	}
-	return nil
+	return id, nil
 }

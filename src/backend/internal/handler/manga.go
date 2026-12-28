@@ -508,6 +508,67 @@ func (h *MangaHandler) HandleMangaDelete(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *MangaHandler) HandleMangaUpload(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id >= 0 {
+		http.Error(w, "Only locally streamed device chapters can be uploaded", http.StatusBadRequest)
+		return
+	}
+	dm, status, err := h.deviceMangaByID(r, id)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	if hostedFPs, err := h.DB.HostedFingerprints(); err == nil {
+		for _, fp := range hostedFPs {
+			if fp == dm.Fingerprint {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "Already hosted on server", "code": "already_exists"})
+				return
+			}
+		}
+	}
+	var req struct {
+		FolderID *int64 `json:"folderId"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "Invalid request", http.StatusBadRequest)
+			return
+		}
+	}
+	var folderID *int64
+	if req.FolderID != nil && *req.FolderID > 0 {
+		if !validMediaFolder(w, h.DB, req.FolderID) {
+			return
+		}
+		folderID = req.FolderID
+	}
+
+	user := GetUser(r.Context())
+	candidates := []int64{dm.DeviceID}
+	if others, err := h.DB.DeviceIDsForFingerprint(user.ID, dm.Fingerprint); err == nil {
+		for _, devID := range others {
+			if devID != dm.DeviceID {
+				candidates = append(candidates, devID)
+			}
+		}
+	}
+	for _, devID := range candidates {
+		if !h.Hub.IsOnline(devID) {
+			continue
+		}
+		if err := h.Hub.RequestUpload(devID, dm.Fingerprint, folderID); err == nil {
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"ok":          true,
+				"fingerprint": dm.Fingerprint,
+				"filename":    dm.Filename,
+			})
+			return
+		}
+	}
+	http.Error(w, fmt.Sprintf("%s is currently offline", dm.DeviceName), http.StatusServiceUnavailable)
+}
+
 func (h *MangaHandler) HandleMangaFolderUpdate(w http.ResponseWriter, r *http.Request) {
 	m, status, err := h.mangaByID(r.PathValue("id"))
 	if err != nil {

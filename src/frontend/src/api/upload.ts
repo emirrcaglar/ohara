@@ -20,6 +20,7 @@ interface ChunkedUploadInitResponse {
 export interface PendingUpload {
   uploadId: string
   filename: string
+  profile?: string
   size: number
   lastModified: number
   chunkSize: number
