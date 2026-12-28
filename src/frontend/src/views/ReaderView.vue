@@ -272,7 +272,6 @@ async function openChapter(direction: ChapterDirection) {
 
 const { edge, progress, direction, wheel, touchStart, touchMove, reset } = useChapterScroll(
   mobileScrollRef,
-  rightToLeftSwipeForManga,
   (dir) => !!neighbors.value[dir],
   openChapter,
 )

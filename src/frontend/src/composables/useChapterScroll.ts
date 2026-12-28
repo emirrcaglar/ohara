@@ -4,7 +4,6 @@ export type ChapterDirection = 'previous' | 'next'
 
 export function useChapterScroll(
   container: Ref<HTMLElement | null>,
-  reversed: Ref<boolean>,
   available: (direction: ChapterDirection) => boolean,
   open: (direction: ChapterDirection) => void,
 ) {
@@ -12,9 +11,7 @@ export function useChapterScroll(
   const distance = ref(0)
   const threshold = 144
   const progress = computed(() => Math.min(distance.value / threshold, 1))
-  const direction = computed<ChapterDirection>(() =>
-    (edge.value === 'top') !== reversed.value ? 'previous' : 'next',
-  )
+  const direction = computed<ChapterDirection>(() => (edge.value === 'top' ? 'previous' : 'next'))
   let timeout: ReturnType<typeof setTimeout> | undefined
   let touchY: number | undefined
 

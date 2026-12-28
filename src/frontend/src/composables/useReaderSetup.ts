@@ -28,11 +28,15 @@ export function useReaderSetup(options: ReaderSetupOptions) {
   const viewportWidth = ref(0)
   const chromeVisible = ref(false)
 
+  const effectiveRightToLeftSwipe = computed(
+    () => options.rightToLeftSwipe.value && !options.scrollReadingForManga.value,
+  )
+
   const navigation = usePageNavigation(
     options.mangaId,
     options.initialPage,
     options.totalPages,
-    options.rightToLeftSwipe,
+    effectiveRightToLeftSwipe,
     options.router,
   )
 

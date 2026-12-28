@@ -202,13 +202,10 @@ export function useReaderScrollPages(options: ReaderScrollPagesOptions) {
   )
 
   const mobileScrollPages = computed(() =>
-    Array.from({ length: options.totalPages.value }, (_, visualIndex) => {
-      const page = options.getVisualPageIndex(visualIndex + 1)
-      return {
-        page,
-        src: bufferedPages.get(page)?.src,
-      }
-    }),
+    Array.from({ length: options.totalPages.value }, (_, page) => ({
+      page,
+      src: bufferedPages.get(page)?.src,
+    })),
   )
 
   function markScrollPageLoaded(page: number) {
