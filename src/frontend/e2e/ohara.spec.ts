@@ -37,6 +37,8 @@ interface MockState {
   pendingUsers: Array<{ id: number; username: string; role: string; createdAt: string }>
   progressUpdates: Array<{ id: number; page: number }>
   hiddenIds: number[]
+  pendingUploads: Array<Record<string, unknown>>
+  uploadedMangaIds: number[]
 }
 
 function createInitialState(): MockState {
@@ -176,6 +178,8 @@ function createInitialState(): MockState {
     ],
     progressUpdates: [],
     hiddenIds: [],
+    pendingUploads: [],
+    uploadedMangaIds: [],
   }
 }
 
@@ -325,7 +329,14 @@ async function setupMocks(page: Page, state: MockState) {
     }
 
     if (pathname === '/api/uploads/pending' || pathname === '/api/uploads') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) })
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ uploads: state.pendingUploads }) })
+    }
+
+    const cancelUploadMatch = pathname.match(/^\/api\/uploads\/([^/]+)$/)
+    if (cancelUploadMatch && method === 'DELETE') {
+      const id = cancelUploadMatch[1]
+      state.pendingUploads = state.pendingUploads.filter((u) => u.uploadId !== id)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
     }
 
     if (pathname === '/api/preferences' && method === 'GET') {
@@ -371,6 +382,64 @@ async function setupMocks(page: Page, state: MockState) {
         status: 200,
         headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
         body: 'event: ready\ndata: {}\n\n',
+      })
+    }
+
+    const pairInfoMatch = pathname.match(/^\/api\/devices\/pair\/([^/]+)\/info$/)
+    if (pairInfoMatch && method === 'GET') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: pairInfoMatch[1], name: 'Gaming PC', status: 'pending' }),
+      })
+    }
+
+    const pairApproveMatch = pathname.match(/^\/api\/devices\/pair\/([^/]+)\/approve$/)
+    if (pairApproveMatch && method === 'POST') {
+      const body = req.postDataJSON() as { name?: string }
+      const dev = {
+        id: 30 + state.devices.length,
+        name: body.name || 'Gaming PC',
+        online: false,
+        chapterCount: 0,
+        lastSeenAt: null,
+        createdAt: '2026-12-27T01:00:00Z',
+      }
+      state.devices.push(dev)
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ device: dev }),
+      })
+    }
+
+    const deviceUploadMatch = pathname.match(/^\/api\/manga\/(-\d+)\/upload$/)
+    if (deviceUploadMatch && method === 'POST') {
+      const id = Number(deviceUploadMatch[1])
+      state.uploadedMangaIds.push(id)
+      const item = state.manga.find((m) => m.id === id)
+      const fp = String(item?.fingerprint ?? `fp-${Math.abs(id)}`)
+      const upload = {
+        uploadId: `upload-mock-${Math.abs(id)}`,
+        filename: String(item?.fileName ?? 'Chapter.cbz'),
+        profile: `device:${fp}`,
+        size: 16_000_000,
+        lastModified: 1700000000000,
+        chunkSize: 8_000_000,
+        totalChunks: 2,
+        uploadedChunks: [0],
+        uploadedCount: 1,
+        status: 'active',
+        complete: false,
+        createdAt: '2026-12-27T01:00:00Z',
+        updatedAt: '2026-12-27T01:00:01Z',
+        folderId: null,
+      }
+      state.pendingUploads = [...state.pendingUploads.filter((u) => u.uploadId !== upload.uploadId), upload]
+      return route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, fingerprint: fp, filename: upload.filename }),
       })
     }
 
@@ -502,6 +571,52 @@ test.describe('Ohara behavioral & visual contract', () => {
     expect(errors).toEqual([])
   })
 
+  test('Continuous scroll stays top-to-bottom even when RTL preference is enabled', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    const state = createInitialState()
+    state.preferences['reader.scrollReadingForManga'] = 'true'
+    state.preferences['reader.rightToLeftSwipeForManga'] = 'true'
+    await setupMocks(page, state)
+
+    await page.goto('/reader?manga=1&page=0&total=24')
+    await expect(page.locator('[data-page="0"] img[alt="Page 1"]')).toBeVisible()
+
+    // Pages must render in ascending 0..23 order from top to bottom
+    const pageOrder = await page.locator('[data-page]').evaluateAll((els) =>
+      els.map((el) => Number(el.getAttribute('data-page'))),
+    )
+    expect(pageOrder).toEqual(Array.from({ length: 24 }, (_, i) => i))
+
+    // Page 1 must be visually above Page 2
+    const page0Box = await page.locator('[data-page="0"]').boundingBox()
+    const page1Box = await page.locator('[data-page="1"]').boundingBox()
+    expect(page0Box).not.toBeNull()
+    expect(page1Box).not.toBeNull()
+    expect(page0Box!.y).toBeLessThan(page1Box!.y)
+
+    // Overscrolling down at the bottom of Ch. 001 navigates to NEXT chapter (Ch. 002)
+    const scrollContainer = page.locator('[data-page="0"]').locator('..')
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    for (let i = 0; i < 6; i++) {
+      await scrollContainer.dispatchEvent('wheel', { deltaY: 60, deltaMode: 0 })
+    }
+    await expect(page).toHaveURL(/manga=2/)
+
+    // Overscrolling up at the top of Ch. 002 navigates to PREVIOUS chapter (Ch. 001)
+    await expect(page.locator('[data-page="0"]')).toBeVisible()
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = 0
+    })
+    for (let i = 0; i < 6; i++) {
+      await scrollContainer.dispatchEvent('wheel', { deltaY: -60, deltaMode: 0 })
+    }
+    await expect(page).toHaveURL(/manga=1/)
+    expect(errors).toEqual([])
+  })
+
   test('Settings toggles theme & preferences, manages devices, and Admin/Logs render cleanly', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
@@ -512,6 +627,13 @@ test.describe('Ohara behavioral & visual contract', () => {
     await expect(page.getByText('Living Room PC')).toBeVisible()
     await assertNoOverflow(page)
     await maybeShot(page, 'settings-dark')
+
+    // Device-code pairing approval flow via ?pair=
+    await page.goto('/settings?pair=AB3K-9X2M')
+    await expect(page.getByText('AB3K-9X2M')).toBeVisible()
+    await page.getByRole('button', { name: /Approve device/i }).click()
+    await expect(page.getByText(/Paired “Gaming PC”/i)).toBeVisible()
+    await assertNoOverflow(page)
 
     // Switch to light theme
     const themeSwitch = page.getByRole('switch', { name: /theme|light|dark/i }).first()
@@ -534,6 +656,83 @@ test.describe('Ohara behavioral & visual contract', () => {
     await page.goto('/logs')
     await expect(page.getByText(/Library scan completed/i)).toBeVisible()
     await assertNoOverflow(page)
+    expect(errors).toEqual([])
+  })
+
+  test('Locally streamed files expose Upload to server buttons across Library, Home, Reader, and Transfers', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    const state = createInitialState()
+    state.folders.push({ id: -30, parentId: null, name: 'Monster', objectCount: 1 })
+    state.manga.push({
+      id: -201,
+      folderId: -30,
+      title: 'Monster Ch. 001',
+      seriesTitle: 'Monster',
+      fileName: 'Monster v01 c001.cbz',
+      path: 'D:/Manga/Monster/c001.cbz',
+      pageCount: 28,
+      currentPage: 5,
+      fileExtension: '.cbz',
+      updatedAt: '2026-12-27T00:30:00Z',
+      deviceId: 4,
+      deviceName: 'Living Room PC',
+      online: true,
+      fingerprint: 'a'.repeat(64),
+      sources: [{ type: 'device', deviceId: 4, deviceName: 'Living Room PC', online: true }],
+      metadata: {
+        volume: { start: { whole: 1, decimal: null }, end: null },
+        chapter: { start: { whole: 1, decimal: null }, end: null },
+        group: 'Viz',
+        source: 'Digital',
+        language: 'EN',
+        revision: null,
+        isOneshot: false,
+        edition: '',
+      },
+      parserVersion: '1',
+    })
+    await setupMocks(page, state)
+
+    // 1. Root Library shows Upload button on online virtual folder card
+    await page.goto('/library')
+    const folderUploadBtn = page.getByRole('button', { name: /Upload Monster to server/i })
+    await expect(folderUploadBtn).toBeVisible()
+    await assertNoOverflow(page)
+
+    // 2. Inside virtual folder, header shows Upload to server CTA and card shows Upload button
+    await page.getByRole('button', { name: /Open folder Monster/i }).click()
+    await expect(page).toHaveURL(/\/library\?folder=-30/)
+    await expect(page.getByRole('button', { name: /Upload to server/i })).toBeVisible()
+    const cardUploadBtn = page.getByRole('button', { name: /Upload Monster/i })
+    await expect(cardUploadBtn).toBeVisible()
+    await cardUploadBtn.click()
+    await expect.poll(() => state.uploadedMangaIds.includes(-201)).toBe(true)
+
+    // Button transitions to live progress indicator (50%) and opens Transfers panel on click
+    const progressBtn = page.getByRole('button', { name: /Uploading Monster.*50%/i })
+    await expect(progressBtn).toBeVisible()
+    await progressBtn.click()
+    await expect(page.getByRole('dialog', { name: /Active transfers/i })).toBeVisible()
+    await expect(page.getByText('Monster v01 c001.cbz')).toBeVisible()
+    await page.getByRole('button', { name: /Cancel transfer/i }).click()
+    await expect.poll(() => state.pendingUploads.length).toBe(0)
+    await page.getByRole('dialog', { name: /Active transfers/i }).getByRole('button', { name: /Close transfers panel/i }).click()
+
+    // 3. HomeView hero shows Upload to server button for the latest online streamed chapter
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: /Upload Monster to server/i })).toBeVisible()
+    await assertNoOverflow(page)
+
+    // 4. ReaderView top HUD shows Upload button for online streamed chapter
+    await page.goto('/reader?manga=-201&page=0&total=28')
+    const readerUploadBtn = page.getByRole('button', { name: /Upload .* to server/i })
+    if (!(await readerUploadBtn.isVisible())) {
+      await page.keyboard.press('h')
+    }
+    await expect(readerUploadBtn).toBeVisible()
+    await assertNoOverflow(page)
+
     expect(errors).toEqual([])
   })
 })
