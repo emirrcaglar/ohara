@@ -5,7 +5,7 @@ A self-hosted, single-binary manga server for organizing and reading CBZ archive
 ## Highlights
 
 - **Read your way** — flip page-by-page (left-to-right or right-to-left) or scroll continuously, jump between chapters, zoom on desktop, and pick up right where you left off.
-- **Stream from your own devices** — leave your CBZ collection where it already lives and read it through your Ohara server without re-uploading or duplicating files. Duplicate chapters merge into one entry, reading progress stays in sync, and you can filter your library by device.
+- **Stream from your own devices** — leave your CBZ collection where it already lives and read it through your Ohara server without re-uploading or duplicating files. Duplicate chapters merge into one entry, reading progress stays in sync, you can filter your library by device, and you can upload any streamed chapter or folder directly to your server with one click.
 - **Direct LAN reading** — serve local folders straight to other devices on your LAN, standalone or synced back to your main server.
 - **Folders, uploads & accounts** — organize your library into folders, upload CBZs from the browser with resumable transfers and automatic covers, and keep separate accounts and reading progress for everyone.
 - **Zero-fuss setup** — one binary with everything included. Drop it on a machine and start reading.
@@ -65,11 +65,13 @@ Instead of uploading your entire library to your server, connect whichever machi
 
 ### Windows companion
 
-1. On the Windows machine holding your manga, open your Ohara site and go to **Settings → Connected devices → Connect this PC**.
-2. On first use, click **Download for Windows** and run the companion once so the browser can talk to it.
-3. Name the device, pick your manga folder, and click **Start sharing**. Ohara registers the device on its own and serves that folder whenever the companion is running.
+1. On the Windows machine holding your manga, open your Ohara site and go to **Settings → Connected devices → Download Ohara Companion** (`/downloads/ohara-companion.exe`).
+2. Double-click `ohara-companion.exe`. The server URL is pre-filled automatically—click **Pair via browser** and approve the one-time pairing code in Ohara.
+3. Click **Add folder** to share one or more local CBZ directories, and optionally toggle **Start with Windows**.
 
-Want direct local-network reading without routing through your hosted server? Toggle **Also serve on local LAN IP** in the same dialog.
+Closing the window keeps the companion running quietly in the system tray. Device tokens are encrypted with Windows DPAPI, folders rescan automatically, and the app checks your server for updates on its own.
+
+Need a streamed chapter or folder stored permanently on the server? Click the **Upload to server** button on any locally streamed card, folder, or reader page to transfer it straight from your PC through Ohara's resumable upload pipeline.
 
 ### CLI (`ohara sync`)
 
@@ -111,7 +113,7 @@ Open `http://<device-lan-ip>:8787` from any other device on the same network and
 
 ### Requirements
 
-- Go `1.24.4` or newer compatible `1.24.x`
+- Go `1.26+`
 - Node.js `20.19+` or `22.12+`
 - npm
 
@@ -129,11 +131,11 @@ Run the server:
 ./dist/ohara
 ```
 
-To build the double-click Windows companion executable:
+To build the native Windows desktop companion (`ohara-companion.exe`):
 
 ```powershell
-npm --prefix src/frontend run build:embed
-go -C src/backend build -ldflags '-H=windowsgui -X main.defaultMode=lan-setup' -o ../../dist/ohara-lan.exe ./cmd
+npm --prefix src/frontend run build:companion
+go -C src/backend build -tags desktop,production -ldflags '-s -w -H=windowsgui' -o ../../dist/ohara-companion.exe ./cmd/companion
 ```
 
 <details>
@@ -164,7 +166,7 @@ DEPLOY_PASSWORD="your-ssh-and-sudo-password"
 .\deploy\deploy.ps1
 ```
 
-Both scripts build the frontend and a Linux `amd64` binary locally, upload it to the target server, install it under `/opt/ohara`, and register/restart the systemd service. `DEPLOY_PASSWORD` is reused for SSH, SCP, and `sudo`; if it is missing or empty, deployment stops before building without prompting.
+Both scripts build the frontend, Linux `amd64` server binary, and Windows `ohara-companion.exe` locally, upload them to the target server (`/opt/ohara` and `/opt/ohara/downloads/ohara-companion.exe`), and register/restart the systemd service. `DEPLOY_PASSWORD` is reused for SSH, SCP, and `sudo`; if it is missing or empty, deployment stops before building without prompting.
 
 On Windows, you can override the target with `.\deploy\deploy.ps1 user@your-vps`, or build locally without connecting via `.\deploy\deploy.ps1 -BuildOnly`.
 
