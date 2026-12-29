@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -320,37 +321,43 @@ func (h *DeviceHandler) companionBinaryPath() string {
 	return ""
 }
 
-func (h *DeviceHandler) companionDigest(path string) (string, int64, error) {
+func (h *DeviceHandler) companionMetadata(path string) (devicesync.CompanionUpdate, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", 0, err
+		return devicesync.CompanionUpdate{}, err
 	}
 	h.companionMu.Lock()
-	if h.companionHashPath == path && h.companionHashSize == info.Size() && h.companionHashMod.Equal(info.ModTime()) && h.companionHash != "" {
-		hash := h.companionHash
+	if h.companionHashPath == path && h.companionHashSize == info.Size() && h.companionHashMod.Equal(info.ModTime()) && h.companionUpdate.SHA256 != "" {
+		update := h.companionUpdate
 		h.companionMu.Unlock()
-		return hash, info.Size(), nil
+		return update, nil
 	}
 	h.companionMu.Unlock()
 
 	f, err := os.Open(path)
 	if err != nil {
-		return "", 0, err
+		return devicesync.CompanionUpdate{}, err
 	}
 	defer f.Close()
 	sum := sha256.New()
 	if _, err := io.Copy(sum, f); err != nil {
-		return "", 0, err
+		return devicesync.CompanionUpdate{}, err
 	}
-	hash := hex.EncodeToString(sum.Sum(nil))
+	build, _ := buildinfo.Read(f)
+	update := devicesync.CompanionUpdate{
+		SHA256:      hex.EncodeToString(sum.Sum(nil)),
+		Size:        info.Size(),
+		DownloadURL: "/downloads/ohara-companion.exe?raw=1",
+		Build:       devicesync.CompanionBuildInfo(build),
+	}
 
 	h.companionMu.Lock()
 	h.companionHashPath = path
 	h.companionHashSize = info.Size()
 	h.companionHashMod = info.ModTime()
-	h.companionHash = hash
+	h.companionUpdate = update
 	h.companionMu.Unlock()
-	return hash, info.Size(), nil
+	return update, nil
 }
 
 // HandleCompanionLatest returns the SHA-256 hash and raw download URL of the latest companion binary.
@@ -360,17 +367,13 @@ func (h *DeviceHandler) HandleCompanionLatest(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	hash, size, err := h.companionDigest(binPath)
+	update, err := h.companionMetadata(binPath)
 	if err != nil {
 		http.Error(w, "Failed to inspect companion binary", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sha256":      hash,
-		"size":        size,
-		"downloadUrl": "/downloads/ohara-companion.exe?raw=1",
-	})
+	writeJSON(w, http.StatusOK, update)
 }
 
 // HandleCompanionDownload serves the Windows companion executable, optionally appending

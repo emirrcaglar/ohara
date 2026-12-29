@@ -25,7 +25,7 @@ type DeviceHandler struct {
 	companionHashPath string
 	companionHashSize int64
 	companionHashMod  time.Time
-	companionHash     string
+	companionUpdate   devicesync.CompanionUpdate
 }
 
 type DeviceResponse struct {

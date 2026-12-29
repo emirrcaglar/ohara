@@ -15,12 +15,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"ohara/src/internal/devicesync"
 )
 
 const (
@@ -351,13 +354,7 @@ func setAutoStartExecutable(exe string, enabled bool) error {
 	return key.SetStringValue(autoStartValueName, `"`+exe+`" --minimized`)
 }
 
-type latestCompanionInfo struct {
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
-	DownloadURL string `json:"downloadUrl"`
-}
-
-func checkRemoteUpdate(serverURL string) (*latestCompanionInfo, bool, error) {
+func checkRemoteUpdate(serverURL string) (*devicesync.CompanionUpdate, bool, error) {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	if serverURL == "" {
 		return nil, false, nil
@@ -371,11 +368,13 @@ func checkRemoteUpdate(serverURL string) (*latestCompanionInfo, bool, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, false, nil
 	}
-	var info latestCompanionInfo
+	var info devicesync.CompanionUpdate
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&info); err != nil {
 		return nil, false, err
 	}
-	if info.SHA256 == "" || info.DownloadURL == "" {
+	current, _ := debug.ReadBuildInfo()
+	digest, err := hex.DecodeString(info.SHA256)
+	if err != nil || len(digest) != sha256.Size || info.DownloadURL == "" || !info.Build.NewerThan(devicesync.CompanionBuildInfo(current)) {
 		return nil, false, nil
 	}
 	currentHash, err := currentBinarySHA256()
@@ -387,7 +386,7 @@ func checkRemoteUpdate(serverURL string) (*latestCompanionInfo, bool, error) {
 
 // applySelfUpdate downloads the verified binary, performs the Windows atomic rename-swap,
 // spawns the new binary, and returns nil so the caller can exit cleanly.
-func applySelfUpdate(serverURL string, info *latestCompanionInfo) error {
+func applySelfUpdate(serverURL string, info *devicesync.CompanionUpdate) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err

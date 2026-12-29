@@ -59,7 +59,7 @@ type App struct {
 	syncError       string
 	updateAvailable bool
 	updating        bool
-	latestUpdate    *latestCompanionInfo
+	updateCheck     uint64
 	pairing         *PairingView
 	pairCancel      context.CancelFunc
 	syncCancel      context.CancelFunc
@@ -299,7 +299,7 @@ func (a *App) StartPairing(rawServer, rawName string) (PairingView, error) {
 
 	pairCtx, cancel := context.WithTimeout(a.ctx, time.Duration(max(out.ExpiresIn, 60))*time.Second)
 	a.mu.Lock()
-	a.cfg.Server = serverURL
+	a.setServerLocked(serverURL)
 	a.cfg.DeviceName = name
 	a.pairing = &view
 	a.pairCancel = cancel
@@ -372,7 +372,7 @@ func (a *App) pollPairing(ctx context.Context, serverURL, code, secret string) {
 				if pollResp.Device.Name != "" {
 					a.cfg.DeviceName = pollResp.Device.Name
 				}
-				a.cfg.Server = serverURL
+				a.setServerLocked(serverURL)
 				a.token = pollResp.Token
 				a.pairing = nil
 				a.pairCancel = nil
@@ -522,29 +522,50 @@ func (a *App) OpenWebLibrary() {
 	}
 }
 
+func (a *App) setServerLocked(server string) {
+	if a.cfg.Server != server {
+		a.updateCheck++
+		a.updateAvailable = false
+		a.cfg.Server = server
+	}
+}
+
 func (a *App) CheckForUpdate() (bool, error) {
+	_, info, err := a.refreshUpdate(false)
+	return info != nil, err
+}
+
+func (a *App) refreshUpdate(installing bool) (string, *devicesync.CompanionUpdate, error) {
 	a.mu.Lock()
+	if a.updating && !installing {
+		a.mu.Unlock()
+		return "", nil, errors.New("update already in progress")
+	}
 	server := a.cfg.Server
+	a.updateCheck++
+	check := a.updateCheck
 	a.mu.Unlock()
 	info, available, err := checkRemoteUpdate(server)
-	if err != nil {
-		return false, err
-	}
 	a.mu.Lock()
-	a.latestUpdate = info
+	if check != a.updateCheck {
+		a.mu.Unlock()
+		return server, nil, errors.New("update check superseded")
+	}
+	newlyAvailable := available && !a.updateAvailable
 	a.updateAvailable = available
 	a.mu.Unlock()
-	if available {
+	if newlyAvailable {
 		a.log.Info("[companion] update available from %s", server)
 	}
 	a.emitState()
-	return available, nil
+	if !available {
+		return server, nil, err
+	}
+	return server, info, nil
 }
 
 func (a *App) InstallUpdate() error {
 	a.mu.Lock()
-	server := a.cfg.Server
-	info := a.latestUpdate
 	if a.updating {
 		a.mu.Unlock()
 		return nil
@@ -553,20 +574,16 @@ func (a *App) InstallUpdate() error {
 	a.mu.Unlock()
 	a.emitState()
 
-	if info == nil {
-		var available bool
-		var err error
-		info, available, err = checkRemoteUpdate(server)
-		if err != nil || !available || info == nil {
-			a.mu.Lock()
-			a.updating = false
-			a.mu.Unlock()
-			a.emitState()
-			if err != nil {
-				return err
-			}
-			return errors.New("already running the latest version")
+	server, info, err := a.refreshUpdate(true)
+	if err != nil || info == nil {
+		a.mu.Lock()
+		a.updating = false
+		a.mu.Unlock()
+		a.emitState()
+		if err != nil {
+			return err
 		}
+		return errors.New("no newer companion build available")
 	}
 
 	a.log.Info("[companion] downloading update…")

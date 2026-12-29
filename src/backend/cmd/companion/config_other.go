@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ohara/src/internal/devicesync"
 )
 
 type CompanionConfig struct {
@@ -15,12 +17,6 @@ type CompanionConfig struct {
 	DeviceName     string   `json:"deviceName"`
 	EncryptedToken string   `json:"encryptedToken,omitempty"`
 	Folders        []string `json:"folders"`
-}
-
-type latestCompanionInfo struct {
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
-	DownloadURL string `json:"downloadUrl"`
 }
 
 func companionDataDir() (string, error) {
@@ -70,9 +66,9 @@ func saveConfig(cfg CompanionConfig, token string) error {
 	return os.WriteFile(filepath.Join(dir, "companion.json"), data, 0o600)
 }
 
-func cleanupPreviousBinary()                                        {}
-func ensureInstalledCopy([]string) (bool, error)                    { return false, nil }
-func isAutoStartEnabled() bool                                      { return false }
-func setAutoStart(bool) error                                       { return nil }
-func checkRemoteUpdate(string) (*latestCompanionInfo, bool, error)  { return nil, false, nil }
-func applySelfUpdate(string, *latestCompanionInfo) error            { return errors.New("unsupported") }
+func cleanupPreviousBinary()                                              {}
+func ensureInstalledCopy([]string) (bool, error)                          { return false, nil }
+func isAutoStartEnabled() bool                                            { return false }
+func setAutoStart(bool) error                                             { return nil }
+func checkRemoteUpdate(string) (*devicesync.CompanionUpdate, bool, error) { return nil, false, nil }
+func applySelfUpdate(string, *devicesync.CompanionUpdate) error           { return errors.New("unsupported") }
